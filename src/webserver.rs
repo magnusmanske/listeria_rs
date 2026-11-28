@@ -122,8 +122,15 @@ impl WebState {
             .oauth
             .as_ref()
             .map(|consumer| SessionKey::derive(consumer.secret()));
+        let site_matrix = if config.is_single_wiki() {
+            // A single wiki has no wiki farm to enumerate, and its MediaWiki
+            // has no `sitematrix` API. The queue pages are empty in this mode.
+            SiteMatrix::default()
+        } else {
+            SiteMatrix::new(config.get_default_wbapi()?).await?
+        };
         Ok(Self {
-            site_matrix: Arc::new(SiteMatrix::new(config.get_default_wbapi()?).await?),
+            site_matrix: Arc::new(site_matrix),
             wikis: WikiRepository::new(pool.clone()),
             queue: PageStatusRepository::new(pool.clone()),
             bot_status: BotStatusRepository::new(pool),
