@@ -25,7 +25,7 @@ $$$$ EXPECTED
 {{Wikidata list/Simple gallery item
 | item = [[:d:Q1|Q1]]
 | image = Biblioteca Municipal Jesus Delgado Valhondo.jpg
-| image2 = Example image.jpg
+| image2 = [[File:Example image.jpg|center|128px]]
 }}
 |}
 

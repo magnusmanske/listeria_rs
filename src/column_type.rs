@@ -41,8 +41,7 @@ pub enum ColumnType {
     Sitelink(String),
     /// A Commons file name, without the `[[File:…]]` markup. Renders like
     /// [`Self::Field`] or [`Self::Property`], but a file value is shown as
-    /// the bare filename, so it can be passed to a `row_template` parameter
-    /// (which always receives bare filenames, see `ResultCellPart::as_wikitext`).
+    /// the bare filename, so it can be passed to a `row_template` parameter.
     File(FileSource),
     Unknown,
 }
