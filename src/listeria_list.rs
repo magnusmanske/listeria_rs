@@ -22,12 +22,14 @@ use crate::template_params::ReferencesParameter;
 use crate::template_params::SectionType;
 use crate::template_params::SortMode;
 use crate::template_params::TemplateParams;
+use crate::template_params::parse_param_id;
 use crate::wiki::Wiki;
 use anyhow::{Result, anyhow};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::Arc;
+use wikimisc::entity_id::EntityKind;
 use wikimisc::mediawiki::api::Api;
 use wikimisc::sparql_endpoint::SparqlEndpoint;
 use wikimisc::sparql_table_vec::SparqlTableVec;
@@ -547,6 +549,13 @@ impl ListeriaList {
     pub async fn get_autodesc_description(&self, e: &MyEntity) -> Result<String> {
         if self.params.autodesc() != Some(AUTODESC_FALLBACK.to_string()) {
             return Err(anyhow!("Not used"));
+        }
+        // AutoDesc only describes Wikidata items. Wikimedia Commons
+        // MediaInfo entities (`M…`), lexemes and properties have no item
+        // behind them; asking about an M-id used to return the description
+        // of the Q-item with the same number (issue #57).
+        if parse_param_id(e.id(), EntityKind::Item).is_none() {
+            return Err(anyhow!("AutoDesc only applies to items: {}", e.id()));
         }
         if let Some(autodesc) = &self.page_params.simulated_autodesc() {
             for ad in autodesc {
@@ -1244,6 +1253,25 @@ mod tests {
             let mut list = ListeriaList::new(template, page_params).await.unwrap();
             list.process_template().unwrap();
             list
+        }
+
+        #[tokio::test]
+        async fn autodesc_skips_non_item_entities() {
+            // Issue #57: a Commons MediaInfo ("M…") has no Wikidata item, so
+            // AutoDesc must not answer for the Q-item with the same number.
+            let list = list_with(cached_config_clone().await, "|autodesc=FALLBACK").await;
+            let json = serde_json::json!({
+                "type": "mediainfo",
+                "id": "M123",
+                "labels": {},
+                "descriptions": {},
+                "aliases": {},
+                "claims": {},
+                "sitelinks": {}
+            });
+            let entity = wikimisc::wikibase::Entity::new_from_json(&json).unwrap();
+            let entity = MyEntity::from(entity);
+            assert!(list.get_autodesc_description(&entity).await.is_err());
         }
 
         async fn only_sent_query(server: &MockServer) -> String {
