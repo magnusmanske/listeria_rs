@@ -249,6 +249,10 @@ mod tests {
             ColumnType::new("file/?image"),
             ColumnType::File(FileSource::Field("IMAGE".to_string()))
         );
+        assert_eq!(
+            ColumnType::new("file/image"),
+            ColumnType::File(FileSource::Field("IMAGE".to_string()))
+        );
         let col = Column::new("file/?image:image").unwrap();
         assert_eq!(
             col.obj(),

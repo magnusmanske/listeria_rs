@@ -145,6 +145,10 @@ impl ColumnType {
             if let Some(property) = parse_param_id(rest, EntityKind::Property) {
                 return Some(ColumnType::File(FileSource::Property(property)));
             }
+            // A bare variable name, like plain columns accept (issue #184).
+            if Self::is_variable_name(rest) {
+                return Some(ColumnType::File(FileSource::Field(rest.to_uppercase())));
+            }
         }
         if let Some(rest) = lower_trimmed.strip_prefix("description/") {
             let langs = rest
