@@ -43,6 +43,7 @@
             "rewrite_blazegraph": true
         }
     },
+    "qlever_endpoint": "wdqs-v2",
     "profiling":false,
     "max_threads":64,
     "pattern_string_start":"\\{\\{(Wikidata[ _]list[^\\|]*|",

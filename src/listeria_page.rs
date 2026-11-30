@@ -8,7 +8,8 @@ use std::sync::Arc;
 use crate::{
     ApiArc, configuration::Configuration, page_element::PageElement,
     page_operations::PageOperations, page_params::PageParams, render_wikitext::RendererWikitext,
-    renderer::Renderer, wiki_page_result::WikiPageResult,
+    renderer::Renderer, sparql_server_repository::SparqlServerRepository,
+    wiki_page_result::WikiPageResult,
 };
 
 /* TODO
@@ -96,7 +97,56 @@ impl ListeriaPage {
         let _ = try_join_all(promises)
             .await
             .map_err(|e| self.fail(&e.to_string()))?;
+        self.record_sparql_server().await;
         Ok(())
+    }
+
+    /// Records which SPARQL server the page's single list uses in the
+    /// `sparql_server` table. Pages with several lists are skipped for now:
+    /// the table is keyed by page, so one row could not name one server.
+    ///
+    /// This is an operator overview only; a failed write is logged and never
+    /// fails the page.
+    async fn record_sparql_server(&self) {
+        if self.page_params.simulate() {
+            return;
+        }
+        let config = self.page_params.config();
+        if config.is_single_wiki() {
+            return;
+        }
+        let lists: Vec<&PageElement> = self.elements.iter().filter(|e| !e.is_just_text()).collect();
+        if lists.len() != 1 {
+            log::debug!(
+                "{} on {}: {} lists, not recording a sparql_server row",
+                self.page_params.page(),
+                self.page_params.wiki(),
+                lists.len()
+            );
+            return;
+        }
+        let Some((server, note)) = lists[0].sparql_server_decision() else {
+            return;
+        };
+        let Ok(pool) = config.pool() else {
+            return;
+        };
+        let repository = SparqlServerRepository::new(pool.as_ref().clone());
+        if let Err(e) = repository
+            .record(
+                self.page_params.wiki(),
+                self.page_params.page(),
+                &server,
+                &note,
+            )
+            .await
+        {
+            log::warn!(
+                "Could not record the SPARQL server for {}/{}: {e}",
+                self.page_params.wiki(),
+                self.page_params.page()
+            );
+        }
     }
 
     fn fail(&self, message: &str) -> Box<WikiPageResult> {

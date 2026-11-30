@@ -5,6 +5,7 @@ use crate::listeria_bot::ListeriaBot;
 use crate::listeria_bot_wiki::ListeriaBotWiki;
 use crate::page_to_process::PageToProcess;
 use crate::pagestatus_repository::PageStatusRepository;
+use crate::sparql_server_repository::SparqlServerRepository;
 use crate::wiki_apis::WikiApis;
 use crate::wiki_page_result::WikiPageResult;
 use anyhow::{Result, anyhow};
@@ -59,6 +60,10 @@ impl ListeriaBot for ListeriaBotWikidata {
         let config = Arc::new((*config).clone().with_wikis(wikis));
         let wiki_apis = WikiApis::new(config.clone()).await?;
         let pagestatus = PageStatusRepository::new(config.pool()?.as_ref().clone());
+        let sparql_server = SparqlServerRepository::new(config.pool()?.as_ref().clone());
+        if let Err(e) = sparql_server.ensure_table().await {
+            log::warn!("Could not create the sparql_server table: {e}");
+        }
 
         Ok(Self {
             config: config.clone(),

@@ -17,7 +17,10 @@ use std::time::Duration;
 use std::{fs::File, io::BufReader, path::Path};
 use tokio::sync::Semaphore;
 use wikimisc::mediawiki::api::Api;
-use wikimisc::sparql_endpoint::{SparqlEndpoint, WIKIDATA_PREFIXES};
+use wikimisc::sparql_endpoint::{
+    QLEVER_WIKIDATA_URL, SparqlEndpoint, WDQS_SCHOLARLY_URL, WDQS_URL, WIKIDATA_MAIN_URL,
+    WIKIDATA_PREFIXES, WIKIDATA_SCHOLARLY_URL,
+};
 use wikimisc::telemetry::TelemetryConfig;
 use wikimisc::toolforge::db::normalize_dbname;
 use wikimisc::wikibase::EntityTrait;
@@ -183,6 +186,10 @@ pub struct Configuration {
     /// its lists use when the template names none. A wikibase not listed here
     /// uses the endpoint its siteinfo advertises.
     default_sparql_endpoints: HashMap<String, String>,
+    /// Name of the `sparql_endpoints` entry lists without `sparql_endpoint=`
+    /// are migrated to when their query can run on QLever. When unset, the
+    /// first configured endpoint for Wikidata's main QLever graph is used.
+    qlever_endpoint: Option<String>,
     /// Endpoint URL → how to talk to it, from `sparql_endpoints`.
     sparql_endpoint_settings: HashMap<String, SparqlEndpointSettings>,
     /// HTTP clients for SPARQL requests, one per user agent, built on first
@@ -267,6 +274,7 @@ impl Default for Configuration {
             main_item_prefix: String::new(),
             sparql_endpoints: HashMap::new(),
             default_sparql_endpoints: HashMap::new(),
+            qlever_endpoint: None,
             sparql_endpoint_settings: HashMap::new(),
             sparql_http_clients: Arc::new(DashMap::new()),
             sparql_semaphores: Arc::new(DashMap::new()),
@@ -405,6 +413,74 @@ impl Configuration {
             .default_sparql_endpoints
             .get(&wikibase_key.to_lowercase())?;
         self.sparql_endpoints.get(name)
+    }
+
+    /// The name of the endpoint `default_sparql_endpoints` assigns to
+    /// `wikibase_key`, if any.
+    pub fn default_sparql_endpoint_name(&self, wikibase_key: &str) -> Option<&str> {
+        self.default_sparql_endpoints
+            .get(&wikibase_key.to_lowercase())
+            .map(String::as_str)
+    }
+
+    /// The endpoint lists are migrated to when their query can run on QLever.
+    ///
+    /// This is the `qlever_endpoint` config entry when set; otherwise the
+    /// first configured endpoint for Wikidata's main QLever graph (Wikimedia's
+    /// WDQS v2, then QLever's own), by name for determinism. The scholarly
+    /// graphs are never picked automatically: a list without an endpoint uses
+    /// the main graph, and moving it to the scholarly graph would change its
+    /// results.
+    pub fn qlever_endpoint_name(&self) -> Option<&str> {
+        if let Some(name) = &self.qlever_endpoint {
+            return Some(name.as_str());
+        }
+        for url in [WIKIDATA_MAIN_URL, QLEVER_WIKIDATA_URL] {
+            let mut names: Vec<&String> = self
+                .sparql_endpoints
+                .iter()
+                .filter(|(_name, endpoint)| endpoint.url() == url)
+                .map(|(name, _endpoint)| name)
+                .collect();
+            names.sort();
+            if let Some(name) = names.first() {
+                return Some(name.as_str());
+            }
+        }
+        None
+    }
+
+    /// The endpoint named by [`Self::qlever_endpoint_name`], with its
+    /// configured name.
+    pub fn qlever_endpoint(&self) -> Option<(&str, &SparqlEndpoint)> {
+        let name = self.qlever_endpoint_name()?;
+        let endpoint = self.sparql_endpoints.get(name)?;
+        Some((name, endpoint))
+    }
+
+    /// A short, stable label for the endpoint at `url`, for the
+    /// `sparql_server` table: its configured name when one exists, else a
+    /// known endpoint's conventional name, else the URL itself.
+    pub fn sparql_endpoint_label(&self, url: &str) -> String {
+        let mut names: Vec<&String> = self
+            .sparql_endpoints
+            .iter()
+            .filter(|(_name, endpoint)| endpoint.url() == url)
+            .map(|(name, _endpoint)| name)
+            .collect();
+        names.sort();
+        if let Some(name) = names.first() {
+            return (*name).clone();
+        }
+        match url {
+            WDQS_URL => "wdqs-v1",
+            WDQS_SCHOLARLY_URL => "wdqs-v1-scholarly",
+            WIKIDATA_MAIN_URL => "wdqs-v2",
+            WIKIDATA_SCHOLARLY_URL => "wdqs-v2-scholarly",
+            QLEVER_WIKIDATA_URL => "qlever",
+            other => other,
+        }
+        .to_string()
     }
 
     /// The user agent sent to the SPARQL endpoint at `endpoint_url`: the one
@@ -911,7 +987,8 @@ impl Configuration {
     ///         "rewrite_blazegraph": true
     ///     }
     /// },
-    /// "default_sparql_endpoints": { "wikidata": "qlever" }
+    /// "default_sparql_endpoints": { "wikidata": "qlever" },
+    /// "qlever_endpoint": "qlever"
     /// ```
     ///
     /// `wikidata_prefixes` declares the prefixes WDQS predeclares, which an
@@ -949,6 +1026,13 @@ impl Configuration {
                 self.default_sparql_endpoints
                     .insert(wikibase_key.to_lowercase(), name);
             }
+        }
+        if let Some(name) = j["qlever_endpoint"].as_str() {
+            let name = name.trim().to_lowercase();
+            if !self.sparql_endpoints.contains_key(&name) {
+                return Err(anyhow!("qlever_endpoint names unknown endpoint '{name}'"));
+            }
+            self.qlever_endpoint = Some(name);
         }
         Ok(())
     }
@@ -1172,6 +1256,11 @@ impl Configuration {
     pub fn with_default_sparql_endpoint(mut self, wikibase_key: &str, name: &str) -> Self {
         self.default_sparql_endpoints
             .insert(wikibase_key.to_lowercase(), name.to_lowercase());
+        self
+    }
+
+    pub fn with_qlever_endpoint(mut self, name: &str) -> Self {
+        self.qlever_endpoint = Some(name.to_lowercase());
         self
     }
 
@@ -2134,6 +2223,90 @@ mod tests {
     }
 
     #[test]
+    fn test_qlever_endpoint_is_parsed_and_must_exist() {
+        let mut config = Configuration::default();
+        config
+            .new_from_json_sparql_endpoints(&serde_json::json!({
+                "sparql_endpoints": { "qlever": { "url": "https://qlever.example/" } },
+                "qlever_endpoint": "QLever"
+            }))
+            .unwrap();
+        assert_eq!(config.qlever_endpoint_name(), Some("qlever"));
+        assert_eq!(config.qlever_endpoint().unwrap().0, "qlever");
+
+        let result = config.new_from_json_sparql_endpoints(&serde_json::json!({
+            "sparql_endpoints": { "qlever": { "url": "https://qlever.example/" } },
+            "qlever_endpoint": "qlevr"
+        }));
+        assert!(result.unwrap_err().to_string().contains("qlevr"));
+    }
+
+    #[test]
+    fn test_qlever_endpoint_is_found_by_url_when_not_configured() {
+        let mut config = Configuration::default();
+        config
+            .new_from_json_sparql_endpoints(&serde_json::json!({
+                "sparql_endpoints": {
+                    "wdqs-v2-scholarly": {
+                        "url": "https://query-scholarly-next.wikidata.org/sparql"
+                    },
+                    "wdqs-v2": { "url": "https://query-next.wikidata.org/sparql" }
+                }
+            }))
+            .unwrap();
+        // The main v2 endpoint, not the scholarly one.
+        assert_eq!(config.qlever_endpoint_name(), Some("wdqs-v2"));
+        assert_eq!(
+            config.qlever_endpoint().unwrap().1.url(),
+            "https://query-next.wikidata.org/sparql"
+        );
+    }
+
+    #[test]
+    fn test_qlever_endpoint_is_none_without_a_main_qlever_graph() {
+        let mut config = Configuration::default();
+        config
+            .new_from_json_sparql_endpoints(&serde_json::json!({
+                "sparql_endpoints": {
+                    "scholarly": { "url": "https://query-scholarly-next.wikidata.org/sparql" }
+                }
+            }))
+            .unwrap();
+        assert!(config.qlever_endpoint_name().is_none());
+    }
+
+    #[test]
+    fn test_sparql_endpoint_label_prefers_configured_name() {
+        let mut config = Configuration::default();
+        config
+            .new_from_json_sparql_endpoints(&serde_json::json!({
+                "sparql_endpoints": {
+                    "my-v2": { "url": "https://query-next.wikidata.org/sparql" }
+                }
+            }))
+            .unwrap();
+        assert_eq!(
+            config.sparql_endpoint_label("https://query-next.wikidata.org/sparql"),
+            "my-v2"
+        );
+        for (url, label) in [
+            ("https://query.wikidata.org/sparql", "wdqs-v1"),
+            (
+                "https://query-scholarly.wikidata.org/sparql",
+                "wdqs-v1-scholarly",
+            ),
+            (
+                "https://query-scholarly-next.wikidata.org/sparql",
+                "wdqs-v2-scholarly",
+            ),
+            ("https://qlever.dev/api/wikidata", "qlever"),
+            ("https://example.org/sparql", "https://example.org/sparql"),
+        ] {
+            assert_eq!(config.sparql_endpoint_label(url), label, "{url}");
+        }
+    }
+
+    #[test]
     fn test_sparql_user_agent_per_endpoint_url() {
         let mut config = Configuration {
             api_timeout: 10,
@@ -2226,6 +2399,7 @@ mod tests {
         assert!(config.rewrites_blazegraph_queries(v2.url()));
         assert!(config.sparql_endpoint("wdqs-v2-scholarly").is_some());
         assert!(config.default_sparql_endpoint("wikidata").is_none());
+        assert_eq!(config.qlever_endpoint_name(), Some("wdqs-v2"));
     }
 
     #[test]

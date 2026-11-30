@@ -81,6 +81,134 @@ impl Template {
             .find(|(k, _v)| k.eq_ignore_ascii_case(key))
             .map(|(_k, v)| v.clone())
     }
+
+    /// Rewrites the full template invocation `text` so that its `sparql=`
+    /// parameter has `query` as its value and its `endpoint_key=` parameter is
+    /// `endpoint` (added if absent, replaced if present).
+    ///
+    /// `text` must include the outer `{{`/`}}`. Everything outside the two
+    /// parameters is preserved byte for byte, so a page edit does not
+    /// reformat the user's query or parameter layout. Returns `None` when
+    /// `text` is not a template invocation, has no `sparql=` parameter, or
+    /// has several (which the parser would silently collapse, so it is not
+    /// clear which one the bot read).
+    pub fn with_sparql_and_endpoint(
+        text: &str,
+        query: &str,
+        endpoint_key: &str,
+        endpoint: &str,
+    ) -> Option<String> {
+        let body = text.strip_prefix("{{")?.strip_suffix("}}")?;
+        let parts = Self::top_level_segments(body);
+        let mut sparql_indices = Vec::new();
+        let mut endpoint_indices = Vec::new();
+        for (index, (start, end)) in parts.iter().enumerate().skip(1) {
+            let part = body.get(*start..*end)?;
+            let Some(equals) = part.find('=') else {
+                continue;
+            };
+            let key = part.get(..equals)?.trim();
+            if key.eq_ignore_ascii_case("sparql") {
+                sparql_indices.push(index);
+            } else if key.eq_ignore_ascii_case(endpoint_key) {
+                endpoint_indices.push(index);
+            }
+        }
+        if sparql_indices.len() != 1 || endpoint_indices.len() > 1 {
+            return None;
+        }
+
+        let sparql_index = sparql_indices[0];
+        let endpoint_index = endpoint_indices.first().copied();
+        let mut new_body = String::with_capacity(body.len() + query.len() + endpoint.len() + 32);
+        for (index, (start, end)) in parts.iter().enumerate() {
+            let part = body.get(*start..*end)?;
+            let value = if index == sparql_index {
+                Some(query)
+            } else if Some(index) == endpoint_index {
+                Some(endpoint)
+            } else {
+                None
+            };
+            match value {
+                Some(value) => {
+                    let equals = part.find('=')?;
+                    new_body.push_str(part.get(..=equals)?);
+                    new_body.push_str(&Self::replacing_value(part.get(equals + 1..)?, value));
+                }
+                None => new_body.push_str(part),
+            }
+            if index + 1 < parts.len() {
+                new_body.push('|');
+            }
+        }
+
+        if endpoint_index.is_none() {
+            // Keep a multi-line template's closing `\n}}` shape: add the new
+            // parameter on its own line when the body ends with a newline.
+            let trimmed_length = new_body.trim_end_matches(char::is_whitespace).len();
+            let trailing = new_body.split_off(trimmed_length);
+            if trailing.contains('\n') {
+                new_body.push('\n');
+            }
+            new_body.push('|');
+            new_body.push_str(endpoint_key);
+            new_body.push('=');
+            new_body.push_str(endpoint);
+            new_body.push_str(&trailing);
+        }
+
+        let mut ret = String::with_capacity(new_body.len() + 4);
+        ret.push_str("{{");
+        ret.push_str(&new_body);
+        ret.push_str("}}");
+        Some(ret)
+    }
+
+    /// `value` with its leading and trailing whitespace kept and everything
+    /// in between replaced by `replacement` (trimmed). Keeps a value that
+    /// starts on the line after `=` and ends before the next `|` looking the
+    /// same.
+    fn replacing_value(value: &str, replacement: &str) -> String {
+        let leading_length = value.len() - value.trim_start().len();
+        let trailing_start = value.trim_end().len();
+        let leading = value.get(..leading_length).unwrap_or_default();
+        let trailing = value.get(trailing_start..).unwrap_or_default();
+        format!("{leading}{}{trailing}", replacement.trim())
+    }
+
+    /// Byte ranges of the top-level `|`-separated segments of `body`, using
+    /// the same brace/quote rules as [`Self::new_from_params`].
+    fn top_level_segments(body: &str) -> Vec<(usize, usize)> {
+        let mut parts = Vec::new();
+        let mut curly_braces: i32 = 0;
+        let mut quoted = false;
+        let mut quote_char = ' ';
+        let mut start = 0;
+        for (index, character) in body.char_indices() {
+            match character {
+                '\'' | '"' => {
+                    if quoted {
+                        if quote_char == character {
+                            quoted = false;
+                        }
+                    } else {
+                        quoted = true;
+                        quote_char = character;
+                    }
+                }
+                '{' => curly_braces += 1,
+                '}' => curly_braces -= 1,
+                '|' if curly_braces == 0 && !quoted => {
+                    parts.push((start, index));
+                    start = index + character.len_utf8();
+                }
+                _ => {}
+            }
+        }
+        parts.push((start, body.len()));
+        parts
+    }
 }
 
 #[cfg(test)]
@@ -240,5 +368,112 @@ mod tests {
         let t = Template::new_from_params("key=first|key=second").unwrap();
         // Due to HashMap collect, either value could win, but typically last
         assert!(t.params.contains_key("key"));
+    }
+
+    // --- with_sparql_and_endpoint ---
+
+    #[test]
+    fn test_migration_replaces_query_and_adds_endpoint() {
+        let text = "{{Wikidata list\n|sparql=SELECT ?item { ?item wdt:P31 wd:Q5 }\n|columns=label:name\n}}";
+        let query = "SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }";
+        let result =
+            Template::with_sparql_and_endpoint(text, query, "sparql_endpoint", "wdqs-v2").unwrap();
+        assert_eq!(
+            result,
+            "{{Wikidata list\n|sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }\n|columns=label:name\n|sparql_endpoint=wdqs-v2\n}}"
+        );
+    }
+
+    #[test]
+    fn test_migration_replaces_existing_endpoint() {
+        let text = "{{Wikidata list|sparql=OLD|sparql_endpoint=|columns=item}}";
+        let result =
+            Template::with_sparql_and_endpoint(text, "NEW", "sparql_endpoint", "qlever").unwrap();
+        assert_eq!(
+            result,
+            "{{Wikidata list|sparql=NEW|sparql_endpoint=qlever|columns=item}}"
+        );
+    }
+
+    #[test]
+    fn test_migration_preserves_single_line_layout() {
+        let text = "{{Wikidata list|sparql=OLD|columns=item}}";
+        let result =
+            Template::with_sparql_and_endpoint(text, "NEW", "sparql_endpoint", "qlever").unwrap();
+        assert_eq!(
+            result,
+            "{{Wikidata list|sparql=NEW|columns=item|sparql_endpoint=qlever}}"
+        );
+    }
+
+    #[test]
+    fn test_migration_is_case_insensitive_about_the_query_parameter() {
+        let text = "{{Wikidata list|SPARQL=OLD|columns=item}}";
+        let result =
+            Template::with_sparql_and_endpoint(text, "NEW", "sparql_endpoint", "qlever").unwrap();
+        assert!(result.contains("|SPARQL=NEW|"));
+        assert!(result.ends_with("|sparql_endpoint=qlever}}"));
+    }
+
+    #[test]
+    fn test_migration_keeps_nested_and_quoted_pipes() {
+        let text = "{{Wikidata list|sparql=OLD|row_template={{T|a|b}}|header=\"x|y\"}}";
+        let result =
+            Template::with_sparql_and_endpoint(text, "NEW", "sparql_endpoint", "qlever").unwrap();
+        assert_eq!(
+            result,
+            "{{Wikidata list|sparql=NEW|row_template={{T|a|b}}|header=\"x|y\"|sparql_endpoint=qlever}}"
+        );
+    }
+
+    #[test]
+    fn test_migration_requires_exactly_one_sparql_parameter() {
+        let no_sparql = "{{Wikidata list|columns=item}}";
+        assert!(
+            Template::with_sparql_and_endpoint(no_sparql, "NEW", "sparql_endpoint", "q").is_none()
+        );
+        let duplicate_sparql = "{{Wikidata list|sparql=A|sparql=B|columns=item}}";
+        assert!(
+            Template::with_sparql_and_endpoint(duplicate_sparql, "NEW", "sparql_endpoint", "q")
+                .is_none()
+        );
+        let duplicate_endpoint = "{{Wikidata list|sparql=A|sparql_endpoint=a|sparql_endpoint=b}}";
+        assert!(
+            Template::with_sparql_and_endpoint(duplicate_endpoint, "NEW", "sparql_endpoint", "q")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn test_migration_rejects_text_without_outer_braces() {
+        assert!(
+            Template::with_sparql_and_endpoint(
+                "Wikidata list|sparql=A",
+                "NEW",
+                "sparql_endpoint",
+                "q"
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn test_migration_result_parses_back_to_the_new_values() {
+        let text = "{{Wikidata list\n|sparql=OLD\n|columns=item\n}}";
+        let result =
+            Template::with_sparql_and_endpoint(text, "NEW ?x", "sparql_endpoint", "qlever")
+                .unwrap();
+        let body = result
+            .strip_prefix("{{")
+            .unwrap()
+            .strip_suffix("}}")
+            .unwrap();
+        let parsed = Template::new_from_params(body).unwrap();
+        assert_eq!(parsed.get_value("sparql").as_deref(), Some("NEW ?x"));
+        assert_eq!(
+            parsed.get_value("sparql_endpoint").as_deref(),
+            Some("qlever")
+        );
+        assert_eq!(parsed.get_value("columns").as_deref(), Some("item"));
     }
 }

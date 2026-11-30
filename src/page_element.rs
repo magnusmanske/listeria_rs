@@ -26,6 +26,8 @@ pub struct PageElement {
     list: ListeriaList,
     is_just_text: bool,
     wrote_tabbed_data: bool,
+    /// Whether a pending QLever migration was written into `template_start`.
+    migration_applied: bool,
 }
 
 impl PageElement {
@@ -103,6 +105,7 @@ impl PageElement {
             list: ListeriaList::new(template, page.page_params()).await.ok()?,
             is_just_text: false,
             wrote_tabbed_data: false,
+            migration_applied: false,
         })
     }
 
@@ -146,6 +149,7 @@ impl PageElement {
             list: ListeriaList::new(template, page.page_params()).await?,
             is_just_text: true,
             wrote_tabbed_data: false,
+            migration_applied: false,
         })
     }
 
@@ -210,7 +214,43 @@ impl PageElement {
             return Ok(());
         }
         self.list.process().await?;
+        self.apply_qlever_migration();
         self.write_tabbed_data().await
+    }
+
+    /// Writes a migration decided by [`ListeriaList::run_query`] into this
+    /// element's template: the rewritten query and the `sparql_endpoint=`
+    /// parameter. Only called after the list processed successfully, so a
+    /// failed page is never rewritten.
+    fn apply_qlever_migration(&mut self) {
+        let Some(migration) = self.list.migration().cloned() else {
+            return;
+        };
+        match Template::with_sparql_and_endpoint(
+            &self.template_start,
+            &migration.query,
+            "sparql_endpoint",
+            &migration.endpoint_name,
+        ) {
+            Some(template_start) => {
+                self.template_start = template_start;
+                self.migration_applied = true;
+            }
+            None => log::warn!(
+                "Could not write the QLever endpoint into the template on {}/{}",
+                self.list.page_params().wiki(),
+                self.list.page_params().page()
+            ),
+        }
+    }
+
+    /// The server this element's list uses after processing, and a note for
+    /// the `sparql_server` table; `None` for text-only elements.
+    pub fn sparql_server_decision(&self) -> Option<(String, String)> {
+        if self.is_just_text {
+            return None;
+        }
+        Some(self.list.sparql_server_decision(self.migration_applied))
     }
 
     /// Saves this list's data as tabular JSON in the Commons `Data:` namespace

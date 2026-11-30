@@ -221,7 +221,7 @@ impl SparqlResults {
     /// 1. the one set with [`Self::with_endpoint`];
     /// 2. the one `default_sparql_endpoints` assigns to this wikibase;
     /// 3. the one the wikibase advertises in its siteinfo (`wikibase-sparql`).
-    fn resolve_endpoint(&self) -> Result<SparqlEndpoint> {
+    pub fn resolve_endpoint(&self) -> Result<SparqlEndpoint> {
         if let Some(endpoint) = &self.endpoint {
             return Ok(endpoint.clone());
         }
