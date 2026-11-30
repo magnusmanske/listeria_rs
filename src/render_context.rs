@@ -71,6 +71,9 @@ pub trait RenderContext {
     fn skip_table(&self) -> bool;
     fn get_row_template(&self) -> &Option<String>;
     fn section_name(&self, id: usize) -> Option<&str>;
+    /// Whether `page` exists locally as a normal (non-redirect) page. Used by
+    /// the red-link rendering path to decide whether a suffixed title is needed.
+    fn local_page_exists(&self, page: &str) -> bool;
 
     // ── entity access (async) ─────────────────────────────────────────────
     async fn get_entity(&self, entity_id: &str) -> Option<EntityEntry>;

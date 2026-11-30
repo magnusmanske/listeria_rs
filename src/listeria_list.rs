@@ -52,8 +52,11 @@ pub struct ProcessingState {
     /// Local file titles that shadow Commons uploads — populated by the
     /// shadow-files processor, consumed by the renderer.
     pub shadow_files: HashSet<String>,
-    /// Per-page memoised "does this local page exist?" lookups, used by the
-    /// redlink-aware link rendering paths.
+    /// Per-page memoised "does this local page exist as a normal page?"
+    /// lookups, used by the redlink-aware link rendering paths. A redirect is
+    /// stored as absent: it already resolves to the right article, so a red
+    /// link must not be suffixed (issue #137), whereas an existing article of
+    /// the same name belongs to a different topic (issue #48).
     pub local_page_cache: HashMap<String, bool>,
     /// Section-id → display-name map populated during the sections stage.
     pub section_id_to_name: HashMap<usize, String>,
@@ -319,10 +322,16 @@ impl ListeriaList {
     }
 
     pub async fn cache_local_pages_exist(&self, pages: &[String]) -> Vec<(String, bool)> {
+        // `redirects=1` resolves redirects to their target, so a redirect page
+        // no longer appears under its own title in `pages` and is stored as
+        // absent. That is what `local_page_exists` needs: a redirect already
+        // leads to the right article, while a normal page with the same title
+        // is a different topic (issues #48, #137).
         let params: HashMap<String, String> = [
             ("action", "query"),
             ("prop", ""),
             ("titles", pages.join("|").as_str()),
+            ("redirects", "1"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -360,6 +369,8 @@ impl ListeriaList {
             .unwrap_or_default()
     }
 
+    /// Whether `page` exists as a normal (non-redirect) local page. Redirects
+    /// count as absent so red-link rendering leaves them alone.
     pub fn local_page_exists(&self, page: &str) -> bool {
         *self.state.local_page_cache.get(page).unwrap_or(&false)
     }
@@ -1013,6 +1024,10 @@ impl crate::render_context::RenderContext for ListeriaList {
 
     fn get_section_ids(&self) -> Vec<usize> {
         ListeriaList::get_section_ids(self)
+    }
+
+    fn local_page_exists(&self, page: &str) -> bool {
+        ListeriaList::local_page_exists(self, page)
     }
 
     fn shadow_files(&self) -> &std::collections::HashSet<String> {

@@ -341,11 +341,19 @@ impl ResultCellPart {
         match list.get_links_type() {
             LinksType::Text => use_label,
             LinksType::Red | LinksType::RedOnly => {
-                // For categories/namespaced labels use the colon prefix to avoid
-                // a category inclusion; for everything else use a plain link.
-                // MediaWiki determines blue vs. red based on page existence;
-                // we no longer synthesise a "(Q-id)" page that rarely exists (#137).
-                if use_label.contains(':') {
+                // When a *normal* (non-redirect) page already has this label, a
+                // plain [[label]] would silently link to a different topic.
+                // Suffix the title with the item id then, so it is a red link
+                // to the intended subject (issue #48). Redirects count as
+                // absent here: they already resolve to the right article, and
+                // suffixing them was the bad redlink of issue #137.
+                let normalised = normalize_page_title(&use_label, list.is_case_sensitive_wiki());
+                if list.local_page_exists(&normalised) {
+                    let colon = if use_label.contains(':') { ":" } else { "" };
+                    format!("[[{colon}{use_label} ({id})|]]")
+                } else if use_label.contains(':') {
+                    // Namespaced labels use the colon prefix to avoid a
+                    // category inclusion.
                     format!("[[:{}|]]", use_label)
                 } else {
                     format!("[[{}]]", use_label)
