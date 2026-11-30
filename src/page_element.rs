@@ -10,6 +10,12 @@ use anyhow::{Result, anyhow};
 use regex::Regex;
 use regex::RegexBuilder;
 
+/// Marker around the generated block of a start-only list. The block is
+/// inserted after the template and replaced on later runs, so the output does
+/// not accumulate (page parsing no longer needs an end template).
+const LIST_START_MARKER: &str = "<!-- listeria-list-start -->";
+const LIST_END_MARKER: &str = "<!-- listeria-list-end -->";
+
 #[derive(Debug, Clone)]
 pub struct PageElement {
     before: String,
@@ -144,7 +150,13 @@ impl PageElement {
     }
 
     pub fn get_and_clean_after(&mut self) -> String {
-        std::mem::take(&mut self.after)
+        if self.is_just_text || !self.template_end.is_empty() {
+            return std::mem::take(&mut self.after);
+        }
+        // Start-only list: the rest of the page follows its generated block,
+        // so keep it here (to preserve trailing content and to replace the
+        // block on the next run) and stop splitting the page into elements.
+        String::new()
     }
 
     pub async fn new_inside(&mut self) -> Result<String> {
@@ -160,10 +172,37 @@ impl PageElement {
             return Ok(self.before.clone());
         }
         let new_inside = self.new_inside().await?;
+        if self.template_end.is_empty() {
+            // Start-only list: keep the generated block marked so a later run
+            // can replace it instead of appending a duplicate.
+            let block = Self::marked_block(&new_inside);
+            let after = Self::replace_marked_block(&self.after, &block);
+            return Ok(format!("{}{}\n{}", self.before, self.template_start, after));
+        }
         Ok(format!(
             "{}{}\n{}\n{}{}",
             self.before, self.template_start, new_inside, self.template_end, self.after
         ))
+    }
+
+    fn marked_block(content: &str) -> String {
+        format!("{LIST_START_MARKER}\n{content}\n{LIST_END_MARKER}")
+    }
+
+    /// Replaces the marked block in `after`, or prepends one if it is not
+    /// there yet, preserving everything around it.
+    fn replace_marked_block(after: &str, block: &str) -> String {
+        if let Some(start) = after.find(LIST_START_MARKER)
+            && let Some(end_offset) = after[start..].find(LIST_END_MARKER)
+        {
+            let end = start + end_offset + LIST_END_MARKER.len();
+            return format!("{}{}{}", &after[..start], block, &after[end..]);
+        }
+        if after.is_empty() {
+            block.to_string()
+        } else {
+            format!("{block}\n{after}")
+        }
     }
 
     pub async fn process(&mut self) -> Result<()> {
@@ -215,14 +254,6 @@ impl PageElement {
     #[must_use]
     pub const fn freq(&self) -> u64 {
         self.list.template_params().freq()
-    }
-
-    /// Returns true when the element contains a Listeria start template but no
-    /// matching end template. Saving the page in this state would duplicate the
-    /// list content on every bot run.
-    #[must_use]
-    pub const fn is_missing_end_template(&self) -> bool {
-        !self.is_just_text && self.template_end.is_empty()
     }
 
     fn get_template_end(text: String) -> Option<usize> {
@@ -309,6 +340,31 @@ impl PageElement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_replace_marked_block_replaces_existing() {
+        let old = format!("before\n{LIST_START_MARKER}\nold\n{LIST_END_MARKER}\nafter");
+        let new = PageElement::marked_block("new");
+        let result = PageElement::replace_marked_block(&old, &new);
+        assert_eq!(
+            result,
+            "before\n<!-- listeria-list-start -->\nnew\n<!-- listeria-list-end -->\nafter"
+        );
+    }
+
+    #[test]
+    fn test_replace_marked_block_prepends_without_markers() {
+        let block = PageElement::marked_block("new");
+        let result = PageElement::replace_marked_block("\n[[Category:Foo]]", &block);
+        assert!(result.starts_with("<!-- listeria-list-start -->"));
+        assert!(result.ends_with("[[Category:Foo]]"), "{result}");
+    }
+
+    #[test]
+    fn test_replace_marked_block_empty_after() {
+        let block = PageElement::marked_block("new");
+        assert_eq!(PageElement::replace_marked_block("", &block), block);
+    }
 
     #[test]
     fn test_get_template_end_simple() {

@@ -504,6 +504,13 @@ mod tests {
         check_fixture_file(PathBuf::from("test_data/sections_variable.fixture")).await;
     }
 
+    /// Issue #158: a page using only {{Wikidata list}} (no end template) is
+    /// supported. Its output lives in a marked block that later runs replace.
+    #[tokio::test]
+    async fn single_template_list() {
+        check_fixture_file(PathBuf::from("test_data/single_template_list.fixture")).await;
+    }
+
     #[tokio::test]
     async fn preferred_rank() {
         check_fixture_file(PathBuf::from("test_data/preferred_rank.fixture")).await;

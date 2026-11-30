@@ -672,7 +672,21 @@ impl Configuration {
     }
 
     pub fn get_local_template_title_end(&self, wiki: &str) -> Result<String> {
-        Self::get_local_template_title(&self.template_end_sites, wiki, "end")
+        if let Ok(title) = Self::get_local_template_title(&self.template_end_sites, wiki, "end") {
+            return Ok(title);
+        }
+        // A wiki can link the start template without linking the end template
+        // (gucwiki, issue #158). Fall back to the canonical end template name;
+        // start-only lists are handled by their render markers anyway.
+        if !self.template_start_sites.contains_key(wiki) {
+            return Err(anyhow!("Cannot find local start template"));
+        }
+        self.template_end_sites
+            .get("enwiki")
+            .or_else(|| self.template_end_sites.values().next())
+            .and_then(|title| title.split(':').next_back())
+            .map(str::to_string)
+            .ok_or_else(|| anyhow!("Cannot find a default end template title"))
     }
 
     /// Checks if editing is allowed in the given namespace on this wiki.
@@ -1482,6 +1496,24 @@ mod tests {
     fn test_get_local_template_title_end_missing_wiki_is_err() {
         let config = Configuration::default();
         assert!(config.get_local_template_title_end("enwiki").is_err());
+    }
+
+    #[test]
+    fn test_get_local_template_title_end_falls_back_to_start_namespace() {
+        // Issue #158: gucwiki links the start template but not the end one.
+        let mut config = Configuration::default();
+        config.template_start_sites.insert(
+            "gucwiki".to_string(),
+            "Anouktia sukua'ipa:Wikidata list".to_string(),
+        );
+        config.template_end_sites.insert(
+            "enwiki".to_string(),
+            "Template:Wikidata list end".to_string(),
+        );
+        assert_eq!(
+            config.get_local_template_title_end("gucwiki").unwrap(),
+            "Wikidata list end"
+        );
     }
 
     #[test]

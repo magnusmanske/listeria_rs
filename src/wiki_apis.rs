@@ -262,14 +262,12 @@ impl WikiApis {
             .config
             .get_local_template_title_start(wiki)?
             .replace(' ', "_");
-        let template_end = self
-            .config
-            .get_local_template_title_end(wiki)?
-            .replace(' ', "_");
+        // The end template is optional: start-only lists are valid, and some
+        // wikis never create the end template (gucwiki, issue #158). Looking
+        // for the start template alone also finds those pages.
         let sql = "SELECT page_namespace,page_title
-            FROM page,templatelinks t1,templatelinks t2,linktarget l1,linktarget l2
-            WHERE page_id=t1.tl_from AND t1.tl_target_id=l1.lt_id AND l1.lt_title=? AND l1.lt_namespace=10
-            AND page_id=t2.tl_from AND t2.tl_target_id=l2.lt_id AND l2.lt_title=? AND l2.lt_namespace=10" ;
+            FROM page,templatelinks t1,linktarget l1
+            WHERE page_id=t1.tl_from AND t1.tl_target_id=l1.lt_id AND l1.lt_title=? AND l1.lt_namespace=10" ;
         let rows: Vec<(i64, String)> = self
             .replica_db
             .exec(
@@ -277,7 +275,7 @@ impl WikiApis {
                 PAGES_ON_WIKI_TABLES,
                 "get_current_pages_on_wiki",
                 sql,
-                (template_start, template_end),
+                (template_start,),
             )
             .await?;
         let current_pages: Vec<String> = rows
