@@ -315,15 +315,19 @@ impl ResultRow {
         let cells = join_all(futures).await;
         match list.get_row_template() {
             Some(t) => {
-                let raw_cells: Vec<String> = self
-                    .cells
-                    .iter()
-                    .map(|cell| cell.as_raw_wikitext(rownum))
-                    .collect();
+                // Issue #100: raw values are opt-in (`raw_values=yes`), so
+                // existing templates keep their exact output.
+                let raw_cells: Option<Vec<String>> =
+                    list.template_params().raw_values().then(|| {
+                        self.cells
+                            .iter()
+                            .map(|cell| cell.as_raw_wikitext(rownum))
+                            .collect()
+                    });
                 format!(
                     "{{{{{}\n| {}\n}}}}",
                     t,
-                    Self::cells_as_wikitext(list, &cells, Some(&raw_cells))
+                    Self::cells_as_wikitext(list, &cells, raw_cells.as_deref())
                 )
             }
             None => "|".to_string() + &cells.join("\n|"),

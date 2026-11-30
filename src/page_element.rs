@@ -231,8 +231,8 @@ impl PageElement {
             ));
         };
         let mut renderer = RendererTabbedData::new();
-        let rendered = renderer.render(&self.list).await?;
-        let json: serde_json::Value = serde_json::from_str(&rendered)?;
+        let document = renderer.render(&self.list).await?;
+        let json: serde_json::Value = serde_json::from_str(&document)?;
         renderer
             .write_tabbed_data(json, commons_api.as_ref(), &self.list)
             .await?;

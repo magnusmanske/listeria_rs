@@ -257,6 +257,10 @@ pub struct TemplateParams {
     /// Text for the `description`/credits line of that data page (`credits=`),
     /// for queries that combine Wikidata with federated sources (issue #96).
     credits: Option<String>,
+    /// `raw_values=yes` adds a `<column key>_raw` parameter next to every
+    /// rendered row-template parameter (issue #100). Opt-in, so existing
+    /// templates produce exactly the same output as before.
+    raw_values: bool,
 }
 
 impl Default for TemplateParams {
@@ -293,6 +297,7 @@ impl TemplateParams {
             list_class: None,
             tabbed_data: false,
             credits: None,
+            raw_values: false,
         }
     }
 
@@ -340,6 +345,7 @@ impl TemplateParams {
             list_class: Self::parse_optional_string(template, "listclass"),
             tabbed_data: template.params().contains_key("tabbed_data"),
             credits: Self::parse_optional_string(template, "credits"),
+            raw_values: Self::parse_flag_yes(template, "raw_values"),
         }
     }
 
@@ -472,6 +478,11 @@ impl TemplateParams {
     /// Credits line for the data page, or `None` to use the default.
     pub fn credits(&self) -> Option<&str> {
         self.credits.as_deref()
+    }
+
+    /// Whether row templates also receive `<column key>_raw` parameters.
+    pub const fn raw_values(&self) -> bool {
+        self.raw_values
     }
 
     pub const fn references(&self) -> &ReferencesParameter {
@@ -676,11 +687,11 @@ mod tests {
         assert!(matches!(&modes[0], SortMode::SparqlVariable(v) if v == "FONCTION"));
         assert!(matches!(&modes[1], SortMode::SparqlVariable(v) if v == "START"));
 
-        let modes = SortMode::parse_multi(Some(&"P569,?dob,label,nonsense!".to_string()));
-        assert_eq!(modes.len(), 3);
-        assert!(matches!(&modes[0], SortMode::Property(p) if p == "P569"));
-        assert!(matches!(&modes[1], SortMode::SparqlVariable(v) if v == "DOB"));
-        assert!(matches!(&modes[2], SortMode::Label));
+        let mixed = SortMode::parse_multi(Some(&"P569,?dob,label,nonsense!".to_string()));
+        assert_eq!(mixed.len(), 3);
+        assert!(matches!(&mixed[0], SortMode::Property(p) if p == "P569"));
+        assert!(matches!(&mixed[1], SortMode::SparqlVariable(v) if v == "DOB"));
+        assert!(matches!(&mixed[2], SortMode::Label));
 
         assert!(SortMode::parse_multi(None).is_empty());
         assert!(SortMode::parse_multi(Some(&"  ,  ".to_string())).is_empty());
@@ -829,6 +840,17 @@ mod tests {
         assert_eq!(params.freq(), 0);
         assert!(!params.tabbed_data());
         assert!(params.credits().is_none());
+        assert!(!params.raw_values());
+    }
+
+    #[test]
+    fn test_raw_values_is_opt_in() {
+        let template = Template::new_from_params("columns=item").unwrap();
+        assert!(
+            !TemplateParams::new_from_params(&template, &Configuration::default()).raw_values()
+        );
+        let with_raw = Template::new_from_params("columns=item|raw_values=yes").unwrap();
+        assert!(TemplateParams::new_from_params(&with_raw, &Configuration::default()).raw_values());
     }
 
     #[test]

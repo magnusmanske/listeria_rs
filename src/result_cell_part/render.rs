@@ -204,8 +204,9 @@ impl ResultCellPart {
     /// Renders the underlying data value of this part as plain text, without
     /// links, file markup, coordinate templates or table-cell attributes.
     ///
-    /// Row templates receive these as `<column key>_raw` parameters next to
-    /// the rendered values, so a template can choose either form (issue #100).
+    /// With `raw_values=yes`, row templates receive these as
+    /// `<column key>_raw` parameters next to the rendered values, so a
+    /// template can choose either form (issue #100).
     /// A file becomes its full `File:…` title; an item or property its bare
     /// `Q…`/`P…` id.
     #[must_use]
