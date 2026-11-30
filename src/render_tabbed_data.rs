@@ -47,12 +47,13 @@ impl Default for RendererTabbedData {
 
 impl Renderer for RendererTabbedData {
     async fn render<C: RenderContext>(&mut self, list: &C) -> Result<String> {
-        let mut ret = json!({"license": "CC0-1.0","description": {"en":"Listeria output"},"sources":"https://github.com/magnusmanske/listeria_rs","schema":{"fields":[{ "name": "section", "type": "number", "title": { list.language().to_owned(): "Section"}}]},"data":[]});
-        list.columns().iter().enumerate().for_each(|(colnum,col)| {
-            if let Some(x) = ret["schema"]["fields"].as_array_mut() {
-                x.push(json!({"name":"col_".to_string()+&colnum.to_string(),"type":"string","title":{list.language().to_owned():col.label()}}));
-            }
-        });
+        let language = list.language().to_owned();
+        let column_labels: Vec<String> = list
+            .columns()
+            .iter()
+            .map(|column| column.label().to_string())
+            .collect();
+        let credits = list.template_params().credits().map(str::to_string);
         let mut ret_data = Vec::with_capacity(list.results().len());
         for rownum in 0..list.results().len() {
             coop::yield_every(rownum).await;
@@ -60,7 +61,7 @@ impl Renderer for RendererTabbedData {
                 ret_data.push(row.as_tabbed_data(list, rownum).await);
             }
         }
-        ret["data"] = json!(ret_data);
+        let ret = Self::tabular_document(&language, &column_labels, credits.as_deref(), &ret_data);
         tokio::task::spawn_blocking(move || format!("{ret}"))
             .await
             .map_err(|e| anyhow!("spawn_blocking join error: {e}"))
@@ -106,6 +107,41 @@ impl Renderer for RendererTabbedData {
 }
 
 impl RendererTabbedData {
+    /// Builds the Tabular Data document for a list. `credits` becomes the
+    /// description when given (issue #96: federated queries can draw on
+    /// sources other than Wikidata, which the credits line names).
+    fn tabular_document(
+        language: &str,
+        column_labels: &[String],
+        credits: Option<&str>,
+        data: &[Value],
+    ) -> Value {
+        let multilingual = |text: &str| {
+            let mut title = serde_json::Map::new();
+            title.insert(language.to_string(), json!(text));
+            Value::Object(title)
+        };
+        let mut fields = vec![json!({
+            "name": "section",
+            "type": "number",
+            "title": multilingual("Section"),
+        })];
+        for (colnum, label) in column_labels.iter().enumerate() {
+            fields.push(json!({
+                "name": format!("col_{colnum}"),
+                "type": "string",
+                "title": multilingual(label),
+            }));
+        }
+        json!({
+            "license": "CC0-1.0",
+            "description": multilingual(credits.unwrap_or("Listeria output")),
+            "sources": "https://github.com/magnusmanske/listeria_rs",
+            "schema": { "fields": fields },
+            "data": data,
+        })
+    }
+
     fn extract_template_parts(wikitext: &str) -> Result<(String, String, String, String)> {
         if let Some(caps) = RE_TEMPLATE_START_WITH_END.captures(wikitext) {
             return Ok(Self::get_wikitext_captures(caps));
@@ -162,7 +198,7 @@ impl RendererTabbedData {
     pub async fn write_tabbed_data(
         &mut self,
         tabbed_data_json: Value,
-        commons_api: &mut Api,
+        commons_api: &Api,
         list: &impl RenderContext,
     ) -> Result<bool> {
         let data_page = self
@@ -171,11 +207,14 @@ impl RendererTabbedData {
         let text = tokio::task::spawn_blocking(move || ::serde_json::to_string(&tabbed_data_json))
             .await
             .map_err(|e| anyhow!("spawn_blocking join error: {e}"))??;
-        let token = commons_api.get_edit_token().await?;
+        // `get_edit_token` needs a mutable handle; the API is cheap to clone.
+        let mut api = commons_api.clone();
+        let token = api.get_edit_token().await?;
+        let summary = format!("Listeria data for {}:{}", list.wiki(), list.page_title());
         let params: HashMap<String, String> = [
             ("action", "edit"),
             ("title", data_page.as_str()),
-            ("summary", "Listeria test"),
+            ("summary", summary.as_str()),
             ("text", text.as_str()),
             ("minor", "true"),
             ("recreate", "true"),
@@ -185,7 +224,7 @@ impl RendererTabbedData {
         .map(|x| (x.0.to_string(), x.1.to_string()))
         .collect();
         // No need to check if this is the same as the existing data; MW API will return OK but not actually edit
-        let result = commons_api.post_query_api_json_mut(&params).await?;
+        let result = api.post_query_api_json_mut(&params).await?;
 
         // Check if the edit was successful
         if result["edit"]["result"].as_str() != Some("Success") {
@@ -233,6 +272,26 @@ impl RendererTabbedData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_tabular_document_uses_credits_and_column_titles() {
+        let data = vec![json!([0, "a", "b"])];
+        let labels = vec!["Name".to_string(), "Born".to_string()];
+        let doc = RendererTabbedData::tabular_document("de", &labels, Some("Quelle: X"), &data);
+        assert_eq!(doc["license"], "CC0-1.0");
+        assert_eq!(doc["description"]["de"], "Quelle: X");
+        assert_eq!(doc["schema"]["fields"][0]["name"], "section");
+        assert_eq!(doc["schema"]["fields"][1]["name"], "col_0");
+        assert_eq!(doc["schema"]["fields"][1]["title"]["de"], "Name");
+        assert_eq!(doc["schema"]["fields"][2]["title"]["de"], "Born");
+        assert_eq!(doc["data"][0][1], "a");
+    }
+
+    #[test]
+    fn test_tabular_document_default_credit() {
+        let doc = RendererTabbedData::tabular_document("en", &[], None, &[]);
+        assert_eq!(doc["description"]["en"], "Listeria output");
+    }
 
     #[test]
     fn test_separate_start_template_simple() {

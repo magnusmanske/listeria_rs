@@ -185,6 +185,15 @@ impl ListeriaPage {
             edited = true;
         }
 
+        // A list with `tabbed_data=` saved its data to Commons while it was
+        // processed; purge the source page afterwards so any template that
+        // transcludes the data page picks up the new version (issue #96).
+        if self.elements.iter().any(PageElement::wrote_tabbed_data) {
+            PageOperations::purge_page(self)
+                .await
+                .map_err(|e| self.fail(&e.to_string()))?;
+        }
+
         Ok(edited)
     }
 }

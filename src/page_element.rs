@@ -2,10 +2,11 @@
 
 use crate::listeria_list::ListeriaList;
 use crate::listeria_page::ListeriaPage;
+use crate::render_tabbed_data::RendererTabbedData;
 use crate::render_wikitext::RendererWikitext;
 use crate::renderer::Renderer;
 use crate::template::Template;
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use regex::Regex;
 use regex::RegexBuilder;
 
@@ -18,6 +19,7 @@ pub struct PageElement {
     after: String,
     list: ListeriaList,
     is_just_text: bool,
+    wrote_tabbed_data: bool,
 }
 
 impl PageElement {
@@ -94,6 +96,7 @@ impl PageElement {
             },
             list: ListeriaList::new(template, page.page_params()).await.ok()?,
             is_just_text: false,
+            wrote_tabbed_data: false,
         })
     }
 
@@ -136,6 +139,7 @@ impl PageElement {
             after: String::new(),
             list: ListeriaList::new(template, page.page_params()).await?,
             is_just_text: true,
+            wrote_tabbed_data: false,
         })
     }
 
@@ -166,7 +170,41 @@ impl PageElement {
         if self.is_just_text {
             return Ok(());
         }
-        self.list.process().await
+        self.list.process().await?;
+        self.write_tabbed_data().await
+    }
+
+    /// Saves this list's data as tabular JSON in the Commons `Data:` namespace
+    /// when the template has `tabbed_data=` (issue #96).
+    async fn write_tabbed_data(&mut self) -> Result<()> {
+        if !self.list.template_params().tabbed_data() || self.list.page_params().simulate() {
+            return Ok(());
+        }
+        let Some(commons_api) = self
+            .list
+            .page_params()
+            .config()
+            .get_wbapi("commons")
+            .cloned()
+        else {
+            return Err(anyhow!(
+                "tabbed_data= needs an 'apis.commons' entry in the config"
+            ));
+        };
+        let mut renderer = RendererTabbedData::new();
+        let rendered = renderer.render(&self.list).await?;
+        let json: serde_json::Value = serde_json::from_str(&rendered)?;
+        renderer
+            .write_tabbed_data(json, commons_api.as_ref(), &self.list)
+            .await?;
+        self.wrote_tabbed_data = true;
+        Ok(())
+    }
+
+    /// Whether this element wrote a data page during processing.
+    #[must_use]
+    pub const fn wrote_tabbed_data(&self) -> bool {
+        self.wrote_tabbed_data
     }
 
     #[must_use]

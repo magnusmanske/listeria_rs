@@ -251,6 +251,12 @@ pub struct TemplateParams {
     /// (`listclass=`), giving users a stable handle to style or hide the block.
     /// `None` emits no wrapper, preserving the historic output.
     list_class: Option<String>,
+    /// `tabbed_data=` asks the bot to also save this list's data as tabular
+    /// JSON in the Commons `Data:` namespace (issue #96). Any value enables it.
+    tabbed_data: bool,
+    /// Text for the `description`/credits line of that data page (`credits=`),
+    /// for queries that combine Wikidata with federated sources (issue #96).
+    credits: Option<String>,
 }
 
 impl Default for TemplateParams {
@@ -285,6 +291,8 @@ impl TemplateParams {
             sparql_endpoint: None,
             table_class: None,
             list_class: None,
+            tabbed_data: false,
+            credits: None,
         }
     }
 
@@ -330,6 +338,8 @@ impl TemplateParams {
                 .map(|s| s.to_lowercase()),
             table_class: Self::parse_optional_string(template, "tableclass"),
             list_class: Self::parse_optional_string(template, "listclass"),
+            tabbed_data: template.params().contains_key("tabbed_data"),
+            credits: Self::parse_optional_string(template, "credits"),
         }
     }
 
@@ -452,6 +462,16 @@ impl TemplateParams {
     /// Classes for the wrapper `<div>` around the whole list, or `None`.
     pub fn list_class(&self) -> Option<&str> {
         self.list_class.as_deref()
+    }
+
+    /// Whether the list also writes its data to the Commons `Data:` namespace.
+    pub const fn tabbed_data(&self) -> bool {
+        self.tabbed_data
+    }
+
+    /// Credits line for the data page, or `None` to use the default.
+    pub fn credits(&self) -> Option<&str> {
+        self.credits.as_deref()
     }
 
     pub const fn references(&self) -> &ReferencesParameter {
@@ -807,6 +827,26 @@ mod tests {
         assert!(!params.one_row_per_item()); // Default is false in new()
         assert_eq!(params.sort_order(), &SortOrder::Ascending);
         assert_eq!(params.freq(), 0);
+        assert!(!params.tabbed_data());
+        assert!(params.credits().is_none());
+    }
+
+    #[test]
+    fn test_tabbed_data_and_credits_are_parsed() {
+        let template = Template::new_from_params(
+            "columns=item|tabbed_data=1|credits=Quellen: Wikidata und andere",
+        )
+        .unwrap();
+        let params = TemplateParams::new_from_params(&template, &Configuration::default());
+        assert!(params.tabbed_data());
+        assert_eq!(params.credits(), Some("Quellen: Wikidata und andere"));
+    }
+
+    #[test]
+    fn test_tabbed_data_flag_needs_the_parameter() {
+        let template = Template::new_from_params("columns=item").unwrap();
+        let params = TemplateParams::new_from_params(&template, &Configuration::default());
+        assert!(!params.tabbed_data());
     }
 
     #[test]
