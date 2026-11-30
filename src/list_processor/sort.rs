@@ -6,39 +6,65 @@ use crate::result_row::ResultRow;
 use crate::template_params::{SortMode, SortOrder};
 use anyhow::{Result, anyhow};
 use futures::future::join_all;
+use std::cmp::Ordering;
 use std::future::Future;
 use wikimisc::wikibase::SnakDataType;
 
 impl super::ListProcessor {
     pub async fn process_sort_results(list: &mut ListeriaList) -> Result<()> {
-        let mut datatype = SnakDataType::String;
+        let modes = list.template_params().sort().to_vec();
+        if modes.is_empty() {
+            return Ok(());
+        }
+
         list.profile("BEFORE process_sort_results SORTKEYS").await;
-        let sortkeys: Vec<String> = match list.template_params().sort() {
-            SortMode::Label => {
-                list.load_row_entities().await?;
-                Self::collect_sortkeys(list, |row| row.get_sortkey_label(list)).await
-            }
-            SortMode::FamilyName => {
-                Self::collect_sortkeys(list, |row| row.get_sortkey_family_name(list)).await
-            }
-            SortMode::Property(prop) => {
-                datatype = list.ecw().get_datatype_for_property(prop).await;
-                Self::collect_sortkeys(list, |row| row.get_sortkey_prop(prop, list, &datatype))
-                    .await
-            }
-            SortMode::SparqlVariable(variable) => list
-                .results()
-                .iter()
-                .map(|row| row.get_sortkey_sparql(variable, list))
-                .collect(),
-            SortMode::None => return Ok(()),
-        };
+        // One key list per sort key, in priority order (`sort=fonction,start`).
+        let mut sortkeys: Vec<Vec<String>> = Vec::with_capacity(modes.len());
+        let mut datatypes: Vec<SnakDataType> = Vec::with_capacity(modes.len());
+        for mode in &modes {
+            let (keys, datatype) = match mode {
+                SortMode::Label => {
+                    list.load_row_entities().await?;
+                    (
+                        Self::collect_sortkeys(list, |row| row.get_sortkey_label(list)).await,
+                        SnakDataType::String,
+                    )
+                }
+                SortMode::FamilyName => (
+                    Self::collect_sortkeys(list, |row| row.get_sortkey_family_name(list)).await,
+                    SnakDataType::String,
+                ),
+                SortMode::Property(prop) => {
+                    let datatype = list.ecw().get_datatype_for_property(prop).await;
+                    (
+                        Self::collect_sortkeys(list, |row| {
+                            row.get_sortkey_prop(prop, list, &datatype)
+                        })
+                        .await,
+                        datatype,
+                    )
+                }
+                SortMode::SparqlVariable(variable) => (
+                    list.results()
+                        .iter()
+                        .map(|row| row.get_sortkey_sparql(variable, list))
+                        .collect(),
+                    SnakDataType::String,
+                ),
+                SortMode::None => continue,
+            };
+            sortkeys.push(keys);
+            datatypes.push(datatype);
+        }
+        if sortkeys.is_empty() {
+            return Ok(());
+        }
         list.profile("AFTER process_sort_results SORTKEYS").await;
 
         let descending = *list.template_params().sort_order() == SortOrder::Descending;
         list.profile("BEFORE process_sort_results_finish sort of items")
             .await;
-        Self::apply_sort(list.results_mut(), sortkeys, descending, datatype).await?;
+        Self::apply_multi_sort(list.results_mut(), sortkeys, datatypes, descending).await?;
         list.profile("AFTER process_sort_results_finish sort").await;
 
         Ok(())
@@ -62,30 +88,73 @@ impl super::ListProcessor {
         sortkeys
     }
 
-    /// Applies sort keys and order to a result set — no list dependency.
+    /// Applies one sort key and order to a result set — no list dependency.
     ///
     /// `results` and `sortkeys` must have the same length.
+    #[cfg(test)]
     pub(crate) async fn apply_sort(
         results: &mut Vec<ResultRow>,
         sortkeys: Vec<String>,
         descending: bool,
         datatype: SnakDataType,
     ) -> Result<()> {
-        if results.len() != sortkeys.len() {
+        Self::apply_multi_sort(results, vec![sortkeys], vec![datatype], descending).await
+    }
+
+    /// Sorts by several keys in priority order: each key list must have one
+    /// entry per result, and `datatypes` one type per key.
+    pub(crate) async fn apply_multi_sort(
+        results: &mut Vec<ResultRow>,
+        sortkeys: Vec<Vec<String>>,
+        datatypes: Vec<SnakDataType>,
+        descending: bool,
+    ) -> Result<()> {
+        let Some(result_count) = sortkeys.first().map(Vec::len) else {
+            return Ok(());
+        };
+        if sortkeys.len() != datatypes.len()
+            || sortkeys.iter().any(|keys| keys.len() != result_count)
+        {
+            return Err(anyhow!("process_sort_results: sortkeys length mismatch"));
+        }
+        if results.len() != result_count {
             return Err(anyhow!("process_sort_results: sortkeys length mismatch"));
         }
 
-        for (row, sk) in results.iter_mut().zip(sortkeys.iter()) {
-            row.set_sortkey(sk.to_owned());
+        // Keep the primary key in each row for callers that read it later.
+        if let Some(primary) = sortkeys.first() {
+            for (row, key) in results.iter_mut().zip(primary.iter()) {
+                row.set_sortkey(key.to_owned());
+            }
+        }
+
+        // Rearrange into one key vector per row so the comparator can walk the
+        // keys in priority order without looking anything up.
+        let mut row_keys: Vec<Vec<String>> =
+            vec![Vec::with_capacity(datatypes.len()); result_count];
+        for key_set in sortkeys {
+            for (rownum, key) in key_set.into_iter().enumerate() {
+                row_keys[rownum].push(key);
+            }
         }
 
         let mut owned = std::mem::take(results);
         owned = tokio::task::spawn_blocking(move || {
-            owned.sort_by(|a, b| a.compare_to(b, &datatype));
+            let mut rows: Vec<(ResultRow, Vec<String>)> = owned.into_iter().zip(row_keys).collect();
+            rows.sort_by(|(a, a_keys), (b, b_keys)| {
+                for (colnum, datatype) in datatypes.iter().enumerate() {
+                    let ordering =
+                        ResultRow::compare_values(&a_keys[colnum], &b_keys[colnum], datatype);
+                    if ordering != Ordering::Equal {
+                        return ordering;
+                    }
+                }
+                a.compare_entity_ids(b)
+            });
             if descending {
-                owned.reverse();
+                rows.reverse();
             }
-            owned
+            rows.into_iter().map(|(row, _keys)| row).collect()
         })
         .await
         .map_err(|e| anyhow!("spawn_blocking join error: {e}"))?;
@@ -195,5 +264,29 @@ mod tests {
             .unwrap();
         assert_eq!(results[0].sortkey(), "33");
         assert_eq!(results[1].sortkey(), "1900");
+    }
+
+    #[tokio::test]
+    async fn test_apply_multi_sort_uses_second_key_as_tiebreak() {
+        // Issue #79: `sort=fonction,start` sorts by function first, then start.
+        let mut results = vec![
+            ResultRow::new("Q10"),
+            ResultRow::new("Q20"),
+            ResultRow::new("Q30"),
+        ];
+        let keys = vec![
+            vec!["a".to_string(), "a".to_string(), "b".to_string()],
+            vec!["2".to_string(), "1".to_string(), "0".to_string()],
+        ];
+        super::super::ListProcessor::apply_multi_sort(
+            &mut results,
+            keys,
+            vec![SnakDataType::String, SnakDataType::String],
+            false,
+        )
+        .await
+        .unwrap();
+        let ids: Vec<&str> = results.iter().map(ResultRow::entity_id).collect();
+        assert_eq!(ids, ["Q20", "Q10", "Q30"]);
     }
 }

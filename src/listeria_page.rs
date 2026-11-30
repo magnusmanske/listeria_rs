@@ -488,6 +488,13 @@ mod tests {
         check_fixture_file(PathBuf::from("test_data/sections.fixture")).await;
     }
 
+    /// Issues #28 and #79: a SPARQL variable drives sections, and several
+    /// comma-separated sort keys are applied in priority order.
+    #[tokio::test]
+    async fn sections_variable() {
+        check_fixture_file(PathBuf::from("test_data/sections_variable.fixture")).await;
+    }
+
     #[tokio::test]
     async fn preferred_rank() {
         check_fixture_file(PathBuf::from("test_data/preferred_rank.fixture")).await;

@@ -225,12 +225,14 @@ impl ResultRow {
 
     /// Orders rows by the number of their entity ID (`Q2` before `Q10`); a
     /// row whose ID does not parse counts as 0.
-    fn compare_entity_ids(&self, other: &ResultRow) -> Ordering {
+    pub(crate) fn compare_entity_ids(&self, other: &ResultRow) -> Ordering {
         let number = |id: &str| EntityId::parse_lenient(id).map_or(0, EntityId::number);
         number(&self.entity_id).cmp(&number(&other.entity_id))
     }
 
-    pub fn compare_to(&self, other: &ResultRow, datatype: &SnakDataType) -> Ordering {
+    /// Compares two sort keys of the same datatype. Multi-key sorting reuses
+    /// this for each key, then falls back to the entity ID.
+    pub(crate) fn compare_values(a: &str, b: &str, datatype: &SnakDataType) -> Ordering {
         match datatype {
             // Quantity sort keys are amounts and can be fractional ("2327.8"),
             // so compare them as floats; an integer parse would fail on the
@@ -238,12 +240,7 @@ impl ResultRow {
             // Keys that do not parse (no value) count as 0, as before.
             SnakDataType::Quantity => {
                 let parse = |s: &str| s.parse::<f64>().unwrap_or(0.0);
-                let va = parse(&self.sortkey);
-                let vb = parse(&other.sortkey);
-                match va.total_cmp(&vb) {
-                    Ordering::Equal => self.compare_entity_ids(other),
-                    ordering => ordering,
-                }
+                parse(a).total_cmp(&parse(b))
             }
             // Time sort keys are numeric years (can be negative for BC dates).
             // Lexicographic comparison of year strings ("33" vs "1900") gives
@@ -252,23 +249,16 @@ impl ResultRow {
             // use i64::MAX so they sort after all real dates.
             SnakDataType::Time => {
                 let parse_year = |s: &str| s.parse::<i64>().unwrap_or(i64::MAX);
-                let va = parse_year(&self.sortkey);
-                let vb = parse_year(&other.sortkey);
-                if va == vb {
-                    self.compare_entity_ids(other)
-                } else {
-                    va.cmp(&vb)
-                }
+                parse_year(a).cmp(&parse_year(b))
             }
-            _ => {
-                let a = self.sortkey.to_lowercase();
-                let b = other.sortkey.to_lowercase();
-                if a == b {
-                    self.compare_entity_ids(other)
-                } else {
-                    a.cmp(&b)
-                }
-            }
+            _ => a.to_lowercase().cmp(&b.to_lowercase()),
+        }
+    }
+
+    pub fn compare_to(&self, other: &ResultRow, datatype: &SnakDataType) -> Ordering {
+        match Self::compare_values(&self.sortkey, &other.sortkey, datatype) {
+            Ordering::Equal => self.compare_entity_ids(other),
+            ordering => ordering,
         }
     }
 

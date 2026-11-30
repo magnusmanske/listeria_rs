@@ -1,9 +1,15 @@
 //! Template parameter definitions and validation.
 
 use crate::{configuration::Configuration, template::Template};
-use regex::Regex;
-use std::sync::LazyLock;
 use wikimisc::entity_id::{EntityId, EntityKind, PropertyId};
+
+/// Can `s` name a SPARQL result variable? Excludes entity IDs (`Q…`/`P…`),
+/// which are handled by other branches. Mirrors the check for column specs.
+fn is_variable_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && parse_param_id(s, EntityKind::Item).is_none()
+}
 
 /// Parses an ID of `kind` as written in a template parameter: its prefix
 /// letter in either case, then digits (`P31`, `p31`, `P031`). Returns the
@@ -51,27 +57,58 @@ pub enum SortMode {
 }
 
 impl SortMode {
+    /// Parses one sort key. Besides the historic `label`, `family_name` and
+    /// `Pxxx`, this accepts a SPARQL variable as `?var` or as a bare name
+    /// (`sort=start`), matching how columns are written (#79).
     #[must_use]
     pub fn new(os: Option<&String>) -> Self {
-        static RE_SPARQL: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^\?\S+$").expect("RE_SPARQL does not parse"));
-        let os = os.map(|s| s.trim().to_uppercase());
-        match os {
-            Some(s) => match s.as_str() {
-                "LABEL" => Self::Label,
-                "FAMILY_NAME" => Self::FamilyName,
-                other => {
-                    if let Some(property) = parse_param_id(other, EntityKind::Property) {
-                        Self::Property(property)
-                    } else if RE_SPARQL.is_match(other) {
-                        Self::SparqlVariable(other[1..].to_string())
-                    } else {
-                        Self::None
-                    }
-                }
-            },
-            _ => Self::None,
+        let Some(s) = os else {
+            return Self::None;
+        };
+        let s = s.trim();
+        if s.is_empty() {
+            return Self::None;
         }
+        match s.to_uppercase().as_str() {
+            "LABEL" => Self::Label,
+            "FAMILY_NAME" => Self::FamilyName,
+            _ => {
+                if let Some(property) = parse_param_id(s, EntityKind::Property) {
+                    Self::Property(property)
+                } else if let Some(variable) = s.strip_prefix('?') {
+                    Self::variable(variable)
+                } else if is_variable_name(s) {
+                    Self::variable(s)
+                } else {
+                    Self::None
+                }
+            }
+        }
+    }
+
+    fn variable(s: &str) -> Self {
+        let s = s.trim();
+        if s.is_empty() {
+            Self::None
+        } else {
+            Self::SparqlVariable(s.to_uppercase())
+        }
+    }
+
+    /// Parses a comma-separated list of sort keys (`sort=fonction,start`).
+    /// Unknown parts are ignored; an empty list means "do not sort".
+    #[must_use]
+    pub fn parse_multi(os: Option<&String>) -> Vec<Self> {
+        let Some(s) = os else {
+            return Vec::new();
+        };
+        s.split(',')
+            .filter_map(|part| {
+                let part = part.trim().to_string();
+                let mode = Self::new(Some(&part));
+                (!matches!(mode, Self::None)).then_some(mode)
+            })
+            .collect()
     }
 }
 
@@ -127,13 +164,19 @@ pub enum SectionType {
 
 impl SectionType {
     pub fn new_from_string_option(s: Option<&String>) -> Self {
-        static RE_SPARQL: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^@.+$").expect("RE_SPARQL does not parse"));
-        let s = match s {
-            Some(s) => s,
-            None => return Self::None,
+        let Some(s) = s else {
+            return Self::None;
         };
         let s = s.trim();
+        if s.is_empty() {
+            return Self::None;
+        }
+        // SPARQL variables are written `?var` (documented) or `@var` (older
+        // pages); a bare variable name (`section=fonction`) works like it does
+        // for columns and `sort=` (#28, #79).
+        if let Some(variable) = s.strip_prefix('?').or_else(|| s.strip_prefix('@')) {
+            return Self::variable(variable);
+        }
         if let Some(property) = parse_param_id(s, EntityKind::Property) {
             return Self::Property(property);
         }
@@ -143,17 +186,26 @@ impl SectionType {
         {
             return Self::Property(property.to_string());
         }
-        if RE_SPARQL.is_match(s) {
-            return Self::SparqlVariable(s.to_uppercase());
+        if is_variable_name(s) {
+            return Self::variable(s);
         }
         Self::None
+    }
+
+    fn variable(s: &str) -> Self {
+        let s = s.trim();
+        if s.is_empty() {
+            Self::None
+        } else {
+            Self::SparqlVariable(s.to_uppercase())
+        }
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct TemplateParams {
     links: LinksType,
-    sort: SortMode,
+    sort: Vec<SortMode>,
     section: SectionType,
     min_section: u64,
     row_template: Option<String>,
@@ -211,7 +263,7 @@ impl TemplateParams {
     pub const fn new() -> Self {
         Self {
             links: LinksType::All,
-            sort: SortMode::None,
+            sort: Vec::new(),
             section: SectionType::None,
             min_section: 2,
             row_template: None,
@@ -239,7 +291,7 @@ impl TemplateParams {
     pub fn new_from_params(template: &Template, config: &Configuration) -> Self {
         Self {
             links: LinksType::All,
-            sort: SortMode::new(template.params().get("sort")),
+            sort: SortMode::parse_multi(template.params().get("sort")),
             section: SectionType::new_from_string_option(template.params().get("section")),
             min_section: Self::parse_min_section(template),
             row_template: template
@@ -356,7 +408,7 @@ impl TemplateParams {
         self.allow_empty
     }
 
-    pub const fn sort(&self) -> &SortMode {
+    pub fn sort(&self) -> &[SortMode] {
         &self.sort
     }
 
@@ -581,15 +633,37 @@ mod tests {
             SortMode::new(Some(&String::new())),
             SortMode::None
         ));
-        // Non-SPARQL tokens (no leading `?`) and non-property strings fall through to None.
-        assert!(matches!(
-            SortMode::new(Some(&"invalid".to_string())),
-            SortMode::None
-        ));
+        // An item ID is neither a property nor a variable name.
         assert!(matches!(
             SortMode::new(Some(&"Q42".to_string())),
             SortMode::None
         ));
+    }
+
+    #[test]
+    fn test_sort_mode_bare_variable_name() {
+        // Issue #79: pages write `sort=fonction,start`, without `?`.
+        match SortMode::new(Some(&"start".to_string())) {
+            SortMode::SparqlVariable(v) => assert_eq!(v, "START"),
+            _ => panic!("Expected SparqlVariable variant"),
+        }
+    }
+
+    #[test]
+    fn test_sort_mode_parse_multi() {
+        let modes = SortMode::parse_multi(Some(&"fonction,start".to_string()));
+        assert_eq!(modes.len(), 2);
+        assert!(matches!(&modes[0], SortMode::SparqlVariable(v) if v == "FONCTION"));
+        assert!(matches!(&modes[1], SortMode::SparqlVariable(v) if v == "START"));
+
+        let modes = SortMode::parse_multi(Some(&"P569,?dob,label,nonsense!".to_string()));
+        assert_eq!(modes.len(), 3);
+        assert!(matches!(&modes[0], SortMode::Property(p) if p == "P569"));
+        assert!(matches!(&modes[1], SortMode::SparqlVariable(v) if v == "DOB"));
+        assert!(matches!(&modes[2], SortMode::Label));
+
+        assert!(SortMode::parse_multi(None).is_empty());
+        assert!(SortMode::parse_multi(Some(&"  ,  ".to_string())).is_empty());
     }
 
     #[test]
@@ -676,13 +750,23 @@ mod tests {
 
     #[test]
     fn test_section_type_new_sparql_variable() {
+        // `@var` (older pages) and `?var` (documented) both name a variable.
         match SectionType::new_from_string_option(Some(&"@section".to_string())) {
-            SectionType::SparqlVariable(v) => assert_eq!(v, "@SECTION"),
+            SectionType::SparqlVariable(v) => assert_eq!(v, "SECTION"),
             _ => panic!("Expected SparqlVariable variant"),
         }
 
-        match SectionType::new_from_string_option(Some(&"@variable".to_string())) {
-            SectionType::SparqlVariable(v) => assert_eq!(v, "@VARIABLE"),
+        match SectionType::new_from_string_option(Some(&"?city".to_string())) {
+            SectionType::SparqlVariable(v) => assert_eq!(v, "CITY"),
+            _ => panic!("Expected SparqlVariable variant"),
+        }
+    }
+
+    #[test]
+    fn test_section_type_bare_variable_name() {
+        // Issue #28: `section=?city` (and bare `section=city`) must work.
+        match SectionType::new_from_string_option(Some(&"fonction".to_string())) {
+            SectionType::SparqlVariable(v) => assert_eq!(v, "FONCTION"),
             _ => panic!("Expected SparqlVariable variant"),
         }
     }
@@ -694,7 +778,7 @@ mod tests {
             SectionType::None
         ));
         assert!(matches!(
-            SectionType::new_from_string_option(Some(&"invalid".to_string())),
+            SectionType::new_from_string_option(Some(&"not a variable!".to_string())),
             SectionType::None
         ));
         assert!(matches!(
@@ -707,7 +791,7 @@ mod tests {
     fn test_template_params_default() {
         let params = TemplateParams::new();
         assert_eq!(params.links(), &LinksType::All);
-        assert!(matches!(params.sort(), SortMode::None));
+        assert!(params.sort().is_empty());
         assert!(matches!(params.section(), SectionType::None));
         assert_eq!(params.min_section(), 2);
         assert_eq!(params.row_template(), &None);

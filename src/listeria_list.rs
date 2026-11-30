@@ -303,10 +303,10 @@ impl ListeriaList {
             | ColumnType::File(FileSource::Property(p)) => Some(p.clone()),
             _ => None,
         });
-        let sort = match self.params.sort() {
+        let sort = self.params.sort().iter().filter_map(|mode| match mode {
             SortMode::Property(p) => Some(p.clone()),
             _ => None,
-        };
+        });
         let section = match self.params.section() {
             SectionType::Property(p) => Some(p.clone()),
             _ => None,
@@ -442,14 +442,12 @@ impl ListeriaList {
             .columns
             .iter()
             .filter_map(|c| c.obj().field_variable().map(str::to_string));
-        let sort = match self.params.sort() {
+        let sort = self.params.sort().iter().filter_map(|mode| match mode {
             SortMode::SparqlVariable(variable) => Some(variable.clone()),
             _ => None,
-        };
+        });
         let section = match self.params.section() {
-            SectionType::SparqlVariable(variable) => {
-                Some(variable.trim_start_matches('@').to_string())
-            }
+            SectionType::SparqlVariable(variable) => Some(variable.clone()),
             _ => None,
         };
         columns.chain(sort).chain(section).collect()
@@ -707,11 +705,20 @@ impl ListeriaList {
     }
 
     async fn gather_items_sort(&mut self) -> Result<Vec<String>> {
-        let prop = match self.params.sort() {
-            SortMode::Property(prop) => prop.to_string(),
-            _ => return Ok(Vec::new()),
-        };
-        self.gather_items_for_property(&prop).await
+        let props: Vec<String> = self
+            .params
+            .sort()
+            .iter()
+            .filter_map(|mode| match mode {
+                SortMode::Property(prop) => Some(prop.to_string()),
+                _ => None,
+            })
+            .collect();
+        let mut ret = Vec::new();
+        for prop in props {
+            ret.extend(self.gather_items_for_property(&prop).await?);
+        }
+        Ok(ret)
     }
 
     async fn gather_and_load_items(&mut self) -> Result<()> {
@@ -724,9 +731,10 @@ impl ListeriaList {
                 );
             }
         }
-        if let SortMode::Property(prop) = self.params.sort() {
-            entities_to_load.push(prop.to_string());
-        }
+        entities_to_load.extend(self.params.sort().iter().filter_map(|mode| match mode {
+            SortMode::Property(prop) => Some(prop.to_string()),
+            _ => None,
+        }));
 
         match self.params.section() {
             SectionType::Property(prop) => {
