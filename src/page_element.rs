@@ -244,13 +244,14 @@ impl PageElement {
         }
     }
 
-    /// The server this element's list uses after processing, and a note for
-    /// the `sparql_server` table; `None` for text-only elements.
+    /// The SPARQL server this element's list used, and a note for the
+    /// `sparql_server` table; `None` for text-only elements or when the query
+    /// never produced a result.
     pub fn sparql_server_decision(&self) -> Option<(String, String)> {
         if self.is_just_text {
             return None;
         }
-        Some(self.list.sparql_server_decision(self.migration_applied))
+        self.list.sparql_server_decision(self.migration_applied)
     }
 
     /// Saves this list's data as tabular JSON in the Commons `Data:` namespace

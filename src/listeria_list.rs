@@ -88,6 +88,10 @@ pub struct ListeriaList {
     /// URL of the endpoint the list actually used, for the `sparql_server`
     /// table. `None` before the query ran (or when it failed first).
     effective_sparql_endpoint_url: Option<String>,
+    /// Set once the SPARQL query ran successfully, so the `sparql_server`
+    /// overview can be written even if the page fails later (entity loading,
+    /// rendering).
+    sparql_server_decided: bool,
 }
 
 /// A query that passed the QLever check, with the endpoint to send it to.
@@ -127,6 +131,7 @@ impl ListeriaList {
             migration: None,
             sparql_server_note: None,
             effective_sparql_endpoint_url: None,
+            sparql_server_decided: false,
         })
     }
 
@@ -523,6 +528,7 @@ impl ListeriaList {
                             self.effective_sparql_endpoint_url =
                                 Some(sparql_results.resolve_endpoint()?.url().to_string());
                             self.sparql_table = Arc::new(original);
+                            self.sparql_server_decided = true;
                             return self.check_item_count();
                         }
                     }
@@ -539,6 +545,7 @@ impl ListeriaList {
                         candidate.migration.endpoint_name
                     );
                     self.migration = Some(candidate.migration);
+                    self.sparql_server_decided = true;
                     return self.check_item_count();
                 }
                 Err(e) => {
@@ -557,6 +564,7 @@ impl ListeriaList {
         let mut sparql_table = sparql_results.run_query(sparql).await?;
         sparql_table.set_main_variable(sparql_results.sparql_main_variable());
         self.sparql_table = Arc::new(sparql_table);
+        self.sparql_server_decided = true;
         self.check_item_count()
     }
 
@@ -566,21 +574,24 @@ impl ListeriaList {
         self.migration.as_ref()
     }
 
-    /// Whether a QLever migration is pending or was attempted, and why not.
-    /// `migration_applied` says whether the template edit succeeded; when it
-    /// did not, the list keeps its current server on the next run.
-    pub fn sparql_server_decision(&self, migration_applied: bool) -> (String, String) {
+    /// The SPARQL server this list used and a note for the `sparql_server`
+    /// table, or `None` if the query never ran successfully. This is written
+    /// as soon as the query result is known, even if a later stage fails.
+    ///
+    /// `migration_applied` says whether the template edit was written; if it
+    /// was not (the page failed later, or the edit could not be built), the
+    /// note says so while still naming the QLever endpoint the query ran on.
+    pub fn sparql_server_decision(&self, migration_applied: bool) -> Option<(String, String)> {
+        if !self.sparql_server_decided {
+            return None;
+        }
         if let Some(migration) = &self.migration {
-            if migration_applied {
-                return (
-                    migration.endpoint_name.clone(),
-                    "auto-translated to QLever".to_string(),
-                );
-            }
-            return (
-                self.current_server(),
-                "QLever ok; template not updated".to_string(),
-            );
+            let note = if migration_applied {
+                "auto-translated to QLever"
+            } else {
+                "QLever ok; template not updated"
+            };
+            return Some((migration.endpoint_name.clone(), note.to_string()));
         }
 
         let config = self.page_params.config();
@@ -594,7 +605,7 @@ impl ListeriaList {
                 .clone()
                 .unwrap_or_else(|| "QLever auto-translation not applicable".to_string())
         };
-        (self.current_server(), note)
+        Some((self.current_server(), note))
     }
 
     /// The server this list uses without a pending migration: the template's
@@ -1514,12 +1525,15 @@ mod tests {
                 .with_sparql_endpoint("qlever", endpoint)
                 .with_qlever_endpoint("qlever");
             let mut list = list_with(config, "").await;
+            assert!(list.sparql_server_decision(false).is_none());
 
             list.run_query().await.unwrap();
 
             let migration = list.migration().expect("should be migrated");
             assert_eq!(migration.endpoint_name, "qlever");
             assert_eq!(migration.query, QUERY);
+            let decision = list.sparql_server_decision(true).expect("decision");
+            assert_eq!(decision.0, "qlever");
             assert_eq!(list.sparql_table.len(), 1);
             assert!(only_sent_query(&server).await.contains(QUERY));
         }
@@ -1555,10 +1569,13 @@ mod tests {
             let query = "SELECT ?item WHERE { SERVICE wikibase:mwapi { } }";
             assert!(list.qlever_migration_candidate(query).is_none());
             assert!(
-                list.sparql_server_decision(false)
-                    .1
+                list.sparql_server_note
+                    .as_deref()
+                    .unwrap_or_default()
                     .contains("MediaWiki API")
             );
+            // No successful query ran, so there is no server decision yet.
+            assert!(list.sparql_server_decision(false).is_none());
         }
 
         #[tokio::test]

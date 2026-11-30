@@ -103,16 +103,20 @@ impl ListeriaPage {
         for element in &mut self.elements {
             promises.push(element.process());
         }
-        let _ = try_join_all(promises)
-            .await
-            .map_err(|e| self.fail(&e.to_string()))?;
+        let result = try_join_all(promises).await;
+        // Record the SPARQL server as soon as the query outcome is known,
+        // even if entity loading, rendering or another list fails afterwards.
         self.record_sparql_server().await;
+        let _ = result.map_err(|e| self.fail(&e.to_string()))?;
         Ok(())
     }
 
-    /// Records which SPARQL server the page's single list uses in the
-    /// `sparql_server` table. Pages with several lists are skipped for now:
-    /// the table is keyed by page, so one row could not name one server.
+    /// Records which SPARQL server the page's single list used in the
+    /// `sparql_server` table. Called even when processing failed after the
+    /// query, so a page whose SPARQL works on QLever appears even if entity
+    /// loading or rendering then fails. Pages with several lists are skipped
+    /// for now: the table is keyed by page, so one row could not name one
+    /// server.
     ///
     /// This is an operator overview only; a failed write is logged and never
     /// fails the page.

@@ -21,10 +21,11 @@ those the query rewriters can translate), the bot runs it on the QLever
 endpoint named by `qlever_endpoint` (or the first configured endpoint for
 Wikidata's main QLever graph), and only if that succeeds rewrites the query and
 adds `sparql_endpoint=` to the template. If QLever rejects the query, the list
-stays where it was. The decision for every processed page with a single list is
-recorded in the `sparql_server` table (`pagestatus_id`, `server`, `note`), where
-`note` explains why a query was not migrated. The table is created at startup
-if it does not exist; pages with several lists are skipped.
+stays where it was. The decision for every page with a single list whose
+query ran is recorded in the `sparql_server` table (`pagestatus_id`, `server`,
+`note`), even if a later stage fails, so it shows which pages' SPARQL works on
+QLever; `note` explains why a query was not migrated. The table is created at
+startup if it does not exist; pages with several lists are skipped.
 
 # Single wiki mode
 See [here](README.single_wiki.md)
