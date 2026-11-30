@@ -2,8 +2,15 @@
 
 use crate::{ApiArc, configuration::Configuration};
 use anyhow::Result;
-use std::sync::Arc;
+use dashmap::DashMap;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock};
 use wikimisc::mediawiki::api::Api;
+
+/// Page language lookups, keyed by `wiki|page`. The language of a page rarely
+/// changes and the lookup costs an API round-trip, so it is shared across all
+/// pages processed in the same run and across tests.
+static PAGE_LANGUAGE_CACHE: LazyLock<DashMap<String, Option<String>>> = LazyLock::new(DashMap::new);
 
 #[derive(Debug, Clone)]
 pub struct PageParams {
@@ -28,10 +35,18 @@ impl PageParams {
         } else {
             api.get_site_info_string("general", "wikiid")?.to_string()
         };
+        // Use the page's own language, not the wiki's content language: on
+        // multilingual wikis (Wikidata in particular) they differ, and labels
+        // used to come out in the wrong language (issue #127). The template's
+        // `language=` parameter still overrides this per list.
+        let content_language = api.get_site_info_string("general", "lang")?.to_string();
+        let language = Self::page_language(&api, &wiki_name, &page)
+            .await
+            .unwrap_or(content_language);
         let ret = Self {
             wiki: wiki_name,
             page,
-            language: api.get_site_info_string("general", "lang")?.to_string(),
+            language,
             mw_api: mw_api.clone(),
             wb_api: config.get_default_wbapi()?.clone(),
             simulate: false,
@@ -45,6 +60,36 @@ impl PageParams {
                 .to_string(),
         };
         Ok(ret)
+    }
+
+    /// The language of `page`, from the `pagelanguage` field of
+    /// `action=query&prop=info`. Falls back to `None` when the API is
+    /// unreachable or the page does not exist yet.
+    async fn page_language(api: &Api, wiki: &str, page: &str) -> Option<String> {
+        let key = format!("{wiki}|{page}");
+        if let Some(language) = PAGE_LANGUAGE_CACHE.get(&key) {
+            return language.clone();
+        }
+        let params: HashMap<String, String> =
+            [("action", "query"), ("prop", "info"), ("titles", page)]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+        let language = api
+            .get_query_api_json(&params)
+            .await
+            .ok()
+            .and_then(|result| {
+                result["query"]["pages"]
+                    .as_object()?
+                    .values()
+                    .next()?
+                    .get("pagelanguage")?
+                    .as_str()
+                    .map(str::to_string)
+            });
+        PAGE_LANGUAGE_CACHE.insert(key, language.clone());
+        language
     }
 
     pub fn local_file_namespace_prefix(&self) -> &str {
