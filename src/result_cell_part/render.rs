@@ -201,6 +201,38 @@ impl ResultCellPart {
             .unwrap_or_else(|| text.to_string())
     }
 
+    /// Renders the underlying data value of this part as plain text, without
+    /// links, file markup, coordinate templates or table-cell attributes.
+    ///
+    /// Row templates receive these as `<column key>_raw` parameters next to
+    /// the rendered values, so a template can choose either form (issue #100).
+    /// A file becomes its full `File:…` title; an item or property its bare
+    /// `Q…`/`P…` id.
+    #[must_use]
+    pub fn as_raw(&self, rownum: usize) -> String {
+        match self {
+            Self::Number => (rownum + 1).to_string(),
+            Self::Entity(entity_info) => entity_info.id.clone(),
+            Self::EntitySchema(id) => id.clone(),
+            Self::LocalLink(link_info) => link_info.page.clone(),
+            Self::Time(display, _year) => display.clone(),
+            Self::Location(loc_info) => {
+                format!("{}, {}", loc_info.latitude, loc_info.longitude)
+            }
+            Self::File(file) => format!("File:{file}"),
+            Self::Uri(url) => url.clone(),
+            Self::ExternalId(ext_id_info) => ext_id_info.id.clone(),
+            Self::Text(text) => text.clone(),
+            Self::SnakList(v) => v
+                .iter()
+                .map(|part| part.part().as_raw(rownum))
+                .collect::<Vec<_>>()
+                .join(" — "),
+            Self::AutoDesc(ad) => ad.desc().unwrap_or_default().to_string(),
+            Self::Quantity(amount, _unit_id) => amount.to_string(),
+        }
+    }
+
     async fn as_wikitext_snak_list(
         v: &[PartWithReference],
         list: &impl RenderContext,

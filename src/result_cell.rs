@@ -119,6 +119,22 @@ impl ResultCell {
         self.get_cell_prefix(list) + &parts.join("<br/>")
     }
 
+    /// The underlying data values of this cell, joined like the rendered
+    /// parts. Used for the `<column key>_raw` parameters of a row template
+    /// (issue #100); references are intentionally omitted.
+    #[must_use]
+    pub fn as_raw_wikitext(&self, rownum: usize) -> String {
+        let mut parts: Vec<String> = self
+            .parts
+            .iter()
+            .map(|part| part.part().as_raw(rownum))
+            .collect();
+        if self.deduplicate_parts {
+            parts = Self::do_deduplicate_parts(&parts);
+        }
+        parts.join("<br/>")
+    }
+
     fn get_cell_prefix(&self, list: &impl RenderContext) -> String {
         // When a row template is in use, each cell becomes the value of a
         // template parameter (`| pNNN = value`), not a wikitable cell. Emitting

@@ -282,24 +282,36 @@ impl ResultRow {
         json!(ret)
     }
 
-    /// Get the cells as wikitext
-    fn cells_as_wikitext(list: &impl RenderContext, cells: &[String]) -> String {
-        cells
-            .iter()
-            .enumerate()
-            .filter_map(|(colnum, cell)| match list.column(colnum) {
-                Some(column) => {
-                    let value = cell.trim();
-                    if value.is_empty() {
-                        None
-                    } else {
-                        Some(format!("{} = {}", column.obj().as_key(), value))
-                    }
-                }
-                _ => None,
-            })
-            .collect::<Vec<String>>()
-            .join("\n| ")
+    /// Get the cells as template parameters for a row template.
+    ///
+    /// When `raw_cells` is given, a non-empty raw value that differs from the
+    /// rendered one is emitted as `<key>_raw` next to `<key>`, so a template
+    /// can use either the formatted or the underlying value (issue #100).
+    fn cells_as_wikitext(
+        list: &impl RenderContext,
+        cells: &[String],
+        raw_cells: Option<&[String]>,
+    ) -> String {
+        let mut params: Vec<String> = Vec::with_capacity(cells.len() * 2);
+        for (colnum, cell) in cells.iter().enumerate() {
+            let Some(column) = list.column(colnum) else {
+                continue;
+            };
+            let value = cell.trim();
+            if value.is_empty() {
+                continue;
+            }
+            params.push(format!("{} = {}", column.obj().as_key(), value));
+
+            let raw = raw_cells
+                .and_then(|raw| raw.get(colnum))
+                .map(|raw| raw.trim())
+                .unwrap_or_default();
+            if !raw.is_empty() && raw != value {
+                params.push(format!("{}_raw = {}", column.obj().as_key(), raw));
+            }
+        }
+        params.join("\n| ")
     }
 
     /// Get the row as wikitext
@@ -312,11 +324,18 @@ impl ResultRow {
             .collect();
         let cells = join_all(futures).await;
         match list.get_row_template() {
-            Some(t) => format!(
-                "{{{{{}\n| {}\n}}}}",
-                t,
-                Self::cells_as_wikitext(list, &cells)
-            ),
+            Some(t) => {
+                let raw_cells: Vec<String> = self
+                    .cells
+                    .iter()
+                    .map(|cell| cell.as_raw_wikitext(rownum))
+                    .collect();
+                format!(
+                    "{{{{{}\n| {}\n}}}}",
+                    t,
+                    Self::cells_as_wikitext(list, &cells, Some(&raw_cells))
+                )
+            }
             None => "|".to_string() + &cells.join("\n|"),
         }
     }

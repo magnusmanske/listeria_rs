@@ -357,6 +357,14 @@ mod tests {
         .await;
     }
 
+    /// Issue #100: a row template receives the underlying value of a column as
+    /// `<key>_raw` in addition to the rendered `<key>`, so templates can use
+    /// either the formatted or the raw form.
+    #[tokio::test]
+    async fn row_template_raw_values() {
+        check_fixture_file(PathBuf::from("test_data/row_template_raw_values.fixture")).await;
+    }
+
     /// Issue #55: `allow_empty=yes` lets a legitimately empty list render
     /// instead of aborting the whole page.
     #[tokio::test]
