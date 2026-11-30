@@ -26,6 +26,9 @@ pub trait RenderContext {
     fn page_title(&self) -> &str;
     fn wiki(&self) -> &str;
     fn is_main_wikibase_wiki(&self) -> bool;
+    /// Whether the bot runs a single configured wiki (rather than the
+    /// multi-wiki queue). Some template choices are safe only in one mode.
+    fn is_single_wiki(&self) -> bool;
     /// Whether `wiki()` treats page titles as case-sensitive (the MediaWiki
     /// `general.case = "case-sensitive"` setting). Wiktionaries and a few
     /// other projects need this — page "cat" and page "Cat" are distinct,

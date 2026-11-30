@@ -941,6 +941,10 @@ impl crate::render_context::RenderContext for ListeriaList {
         ListeriaList::is_main_wikibase_wiki(self)
     }
 
+    fn is_single_wiki(&self) -> bool {
+        self.page_params.config().is_single_wiki()
+    }
+
     fn is_case_sensitive_wiki(&self) -> bool {
         self.page_params
             .config()

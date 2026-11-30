@@ -83,10 +83,16 @@ impl Reference {
     async fn compute_wikitext(&self, list: &impl RenderContext) -> (String, String) {
         let mut s = String::new();
 
-        let (use_invoke, use_cite_web) = match list.get_wiki() {
+        let (db_use_invoke, use_cite_web) = match list.get_wiki() {
             Some(wiki) => (wiki.use_invoke(), wiki.use_cite_web()),
             None => (true, true), // Fallback for unknown wiki, should be fixed manually in DB
         };
+        let (use_invoke, use_cite_web) = Self::cite_flags(
+            db_use_invoke,
+            use_cite_web,
+            list.is_main_wikibase_wiki(),
+            list.is_single_wiki(),
+        );
 
         if use_cite_web && self.title.is_some() && self.url.is_some() {
             s = self.render_cite_web(use_invoke, list).await;
@@ -98,6 +104,22 @@ impl Reference {
 
         let hash = blake3::hash(s.as_bytes()).to_hex().to_string();
         (s, hash)
+    }
+
+    /// Which citation template to use for a wiki. `use_invoke` comes from the
+    /// bot's `wikis` table, but the main wikibase (Wikidata) has a different
+    /// Module:Cite without a `web` function; `{{#invoke:cite|web}}` there only
+    /// yields "Script error: The function does not exist" (issue #141). Its
+    /// `{{cite web}}` template works, so invoke is turned off for the main
+    /// wikibase in multi-wiki mode.
+    fn cite_flags(
+        db_use_invoke: bool,
+        use_cite_web: bool,
+        is_main_wikibase: bool,
+        is_single_wiki: bool,
+    ) -> (bool, bool) {
+        let use_invoke = db_use_invoke && !(is_main_wikibase && !is_single_wiki);
+        (use_invoke, use_cite_web)
     }
 
     async fn render_cite_web(&self, use_invoke: bool, list: &impl RenderContext) -> String {
@@ -208,6 +230,22 @@ impl Reference {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_cite_flags_turn_off_invoke_on_the_main_wikibase() {
+        // Issue #141: Wikidata's Module:Cite has no `web` function.
+        assert_eq!(
+            Reference::cite_flags(true, true, true, false),
+            (false, true)
+        );
+        // Other wikis keep their configured choice.
+        assert_eq!(
+            Reference::cite_flags(true, true, false, false),
+            (true, true)
+        );
+        // Single-wiki mode is not the main wikibase of a multi-wiki queue.
+        assert_eq!(Reference::cite_flags(true, true, true, true), (true, true));
+    }
 
     #[test]
     fn test_reference_default_is_empty() {
