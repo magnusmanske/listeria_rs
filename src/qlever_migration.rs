@@ -41,20 +41,17 @@ pub fn translate(query: &str, used_variables: &HashSet<String>) -> Result<String
     // has `{{!}}` already turned into `|`, so either means writing the query
     // back verbatim is unsafe.
     if query.contains("{{") {
-        return Err("the query uses MediaWiki template syntax".to_string());
+        return Err("query uses template syntax".to_string());
     }
     if query.contains('|') {
-        return Err(
-            "the query contains a pipe, which a template parameter cannot store literally"
-                .to_string(),
-        );
+        return Err("query contains a pipe".to_string());
     }
 
     let query = match rewrite_named_subqueries(query) {
         NamedSubqueryRewrite::Rewritten(query) => Cow::Owned(query),
         NamedSubqueryRewrite::Unchanged => Cow::Borrowed(query),
         NamedSubqueryRewrite::Unsupported(reason) => {
-            return Err(format!("named subqueries: {reason}"));
+            return Err(format!("cannot rewrite named subqueries: {reason}"));
         }
     };
 
@@ -63,34 +60,23 @@ pub fn translate(query: &str, used_variables: &HashSet<String>) -> Result<String
         LabelServiceRewrite::Rewritten(query) => Cow::Owned(query),
         LabelServiceRewrite::Unchanged => query,
         LabelServiceRewrite::Unsupported(reason) => {
-            return Err(format!("label service: {reason}"));
+            return Err(format!("cannot rewrite label service: {reason}"));
         }
     };
 
     if let Some(feature) = unsupported_feature(&query) {
-        return Err(format!(
-            "the query uses {feature}, which QLever does not support"
-        ));
+        return Err(format!("QLever cannot run {feature}"));
     }
     if DATE_ONLY_AS_DATETIME.is_match(&query) {
-        return Err(
-            "the query casts a date without a time to xsd:dateTime, which QLever parses strictly"
-                .to_string(),
-        );
+        return Err("date-only literal cast to xsd:dateTime".to_string());
     }
     if PLAIN_DURATION.is_match(&query) {
-        return Err(
-            "the query uses a plain xsd:duration, which QLever does not support in date arithmetic"
-                .to_string(),
-        );
+        return Err("plain xsd:duration value".to_string());
     }
     // A rewrite can splice text, but none of them introduce a pipe; check the
     // result rather than trusting that.
     if query.contains('|') {
-        return Err(
-            "rewriting the query produced a pipe, which a template parameter cannot store literally"
-                .to_string(),
-        );
+        return Err("rewrite produced a pipe".to_string());
     }
 
     Ok(query.into_owned())

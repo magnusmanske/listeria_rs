@@ -579,7 +579,7 @@ impl ListeriaList {
             }
             return (
                 self.current_server(),
-                "QLever query succeeded, but the template could not be updated".to_string(),
+                "QLever ok; template not updated".to_string(),
             );
         }
 

@@ -460,7 +460,8 @@ impl Configuration {
 
     /// A short, stable label for the endpoint at `url`, for the
     /// `sparql_server` table: its configured name when one exists, else a
-    /// known endpoint's conventional name, else the URL itself.
+    /// known endpoint's conventional name, else the URL's host. The column is
+    /// only 32 characters wide.
     pub fn sparql_endpoint_label(&self, url: &str) -> String {
         let mut names: Vec<&String> = self
             .sparql_endpoints
@@ -478,7 +479,12 @@ impl Configuration {
             WIKIDATA_MAIN_URL => "wdqs-v2",
             WIKIDATA_SCHOLARLY_URL => "wdqs-v2-scholarly",
             QLEVER_WIKIDATA_URL => "qlever",
-            other => other,
+            other => other
+                .trim_start_matches("https://")
+                .trim_start_matches("http://")
+                .split('/')
+                .next()
+                .unwrap_or(other),
         }
         .to_string()
     }
@@ -2300,7 +2306,8 @@ mod tests {
                 "wdqs-v2-scholarly",
             ),
             ("https://qlever.dev/api/wikidata", "qlever"),
-            ("https://example.org/sparql", "https://example.org/sparql"),
+            ("https://example.org/sparql", "example.org"),
+            ("http://localhost:1234/query", "localhost:1234"),
         ] {
             assert_eq!(config.sparql_endpoint_label(url), label, "{url}");
         }

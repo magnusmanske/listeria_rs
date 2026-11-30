@@ -68,7 +68,7 @@ impl ListeriaBot for ListeriaBotSingle {
         if !self.config().quiet() {
             log::info!("Running bot on {}", page.title());
         }
-        let mut wpr = bot.process_page(page.title()).await;
+        let mut wpr = bot.process_page(page.title(), None).await;
         wpr.standardize_message();
         Ok(wpr)
     }

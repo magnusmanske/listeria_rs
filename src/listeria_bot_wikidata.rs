@@ -158,7 +158,7 @@ impl ListeriaBot for ListeriaBotWikidata {
                 ));
             }
         };
-        let mut wpr = bot.process_page(page.title()).await;
+        let mut wpr = bot.process_page(page.title(), Some(page.id())).await;
         wpr.standardize_message();
         self.pagestatus
             .update_page_status(wpr.page(), wpr.wiki(), wpr.result(), wpr.message())

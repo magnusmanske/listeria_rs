@@ -26,6 +26,9 @@ links IMPLEMENT fully?
 pub struct ListeriaPage {
     page_params: Arc<PageParams>,
     elements: Vec<PageElement>,
+    /// Queue entry this page came from, for the `sparql_server` overview. One-
+    /// off runs (`page` subcommand) have none and do not write a row.
+    pagestatus_id: Option<u64>,
 }
 
 impl ListeriaPage {
@@ -35,7 +38,13 @@ impl ListeriaPage {
         Ok(Self {
             page_params,
             elements: Vec::new(),
+            pagestatus_id: None,
         })
+    }
+
+    /// Sets the queue entry this page came from; see [`Self::record_sparql_server`].
+    pub const fn set_pagestatus_id(&mut self, pagestatus_id: u64) {
+        self.pagestatus_id = Some(pagestatus_id);
     }
 
     pub fn config(&self) -> Arc<Configuration> {
@@ -128,19 +137,14 @@ impl ListeriaPage {
         let Some((server, note)) = lists[0].sparql_server_decision() else {
             return;
         };
+        let Some(pagestatus_id) = self.pagestatus_id else {
+            return;
+        };
         let Ok(pool) = config.pool() else {
             return;
         };
         let repository = SparqlServerRepository::new(pool.as_ref().clone());
-        if let Err(e) = repository
-            .record(
-                self.page_params.wiki(),
-                self.page_params.page(),
-                &server,
-                &note,
-            )
-            .await
-        {
+        if let Err(e) = repository.record(pagestatus_id, &server, &note).await {
             log::warn!(
                 "Could not record the SPARQL server for {}/{}: {e}",
                 self.page_params.wiki(),

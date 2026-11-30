@@ -50,7 +50,10 @@ impl ListeriaBotWiki {
         }
     }
 
-    pub async fn process_page(&self, page: &str) -> WikiPageResult {
+    /// Processes one page. `pagestatus_id` is the queue entry the page came
+    /// from, recorded in the `sparql_server` overview; one-off runs pass
+    /// `None`.
+    pub async fn process_page(&self, page: &str, pagestatus_id: Option<u64>) -> WikiPageResult {
         // Held for the whole call so its Drop releases the permits exactly
         // when we return; for the Direct variant the guard is a no-op.
         let (_handle, api) = match &self.api_source {
@@ -82,6 +85,9 @@ impl ListeriaBotWiki {
                     );
                 }
             };
+        if let Some(pagestatus_id) = pagestatus_id {
+            listeria_page.set_pagestatus_id(pagestatus_id);
+        }
         if let Err(wpr) = listeria_page.run().await {
             return *wpr;
         }
