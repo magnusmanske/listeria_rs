@@ -44,6 +44,10 @@ pub trait RenderContext {
     fn get_reference_parameter(&self) -> &ReferencesParameter;
     fn thumbnail_size(&self) -> u64;
     fn local_file_namespace_prefix(&self) -> &str;
+    /// The wiki's own spelling of the `img_center` magic word (e.g. `مركز` on
+    /// Arabic Wikipedia), so the bot does not overwrite a community's
+    /// localization with the English keyword.
+    fn image_center_keyword(&self) -> &str;
 
     // ── column / result access ────────────────────────────────────────────
     fn column(&self, colnum: usize) -> Option<&Column>;

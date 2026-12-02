@@ -3,6 +3,7 @@
 use crate::{ApiArc, configuration::Configuration};
 use anyhow::Result;
 use dashmap::DashMap;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use wikimisc::mediawiki::api::Api;
@@ -11,6 +12,16 @@ use wikimisc::mediawiki::api::Api;
 /// changes and the lookup costs an API round-trip, so it is shared across all
 /// pages processed in the same run and across tests.
 static PAGE_LANGUAGE_CACHE: LazyLock<DashMap<String, Option<String>>> = LazyLock::new(DashMap::new);
+
+/// The English spelling of the image-alignment magic word, used when a wiki's
+/// own spelling cannot be determined.
+const DEFAULT_IMAGE_CENTER_KEYWORD: &str = "center";
+
+/// Each wiki's localized spelling of the `img_center` magic word, keyed by API
+/// URL. Arabic, for instance, writes it `مركز`; hardcoding `center` made the
+/// bot revert local bots that arabize the keyword. The lookup costs an API
+/// round-trip, so it is shared across all pages processed in the same run.
+static IMAGE_CENTER_KEYWORD_CACHE: LazyLock<DashMap<String, String>> = LazyLock::new(DashMap::new);
 
 #[derive(Debug, Clone)]
 pub struct PageParams {
@@ -25,6 +36,7 @@ pub struct PageParams {
     simulated_autodesc: Option<Vec<String>>,
     config: Arc<Configuration>,
     local_file_namespace_prefix: String,
+    image_center_keyword: String,
 }
 
 impl PageParams {
@@ -58,6 +70,7 @@ impl PageParams {
                 .get_local_namespace_name(6)
                 .unwrap_or("File")
                 .to_string(),
+            image_center_keyword: Self::fetch_image_center_keyword(&api).await,
         };
         Ok(ret)
     }
@@ -94,6 +107,58 @@ impl PageParams {
 
     pub fn local_file_namespace_prefix(&self) -> &str {
         &self.local_file_namespace_prefix
+    }
+
+    /// The wiki's own spelling of the `img_center` magic word (e.g. `مركز` on
+    /// Arabic Wikipedia), falling back to `center`.
+    pub fn image_center_keyword(&self) -> &str {
+        &self.image_center_keyword
+    }
+
+    /// Looks up the localized `img_center` magic word in the wiki's siteinfo.
+    /// MediaWiki lists the localized spelling first among the aliases, with
+    /// the English spellings appended, so the first alias is the one to use.
+    async fn fetch_image_center_keyword(api: &Api) -> String {
+        let cache_key = api.api_url().to_string();
+        if let Some(keyword) = IMAGE_CENTER_KEYWORD_CACHE.get(&cache_key) {
+            return keyword.clone();
+        }
+        let params: HashMap<String, String> = [
+            ("action", "query"),
+            ("meta", "siteinfo"),
+            ("siprop", "magicwords"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let keyword = api
+            .get_query_api_json(&params)
+            .await
+            .ok()
+            .as_ref()
+            .and_then(Self::parse_image_center_keyword);
+        // A transient lookup failure is not cached, so the next page retries
+        // instead of being stuck with the English keyword for the whole run.
+        let Some(keyword) = keyword else {
+            return DEFAULT_IMAGE_CENTER_KEYWORD.to_string();
+        };
+        IMAGE_CENTER_KEYWORD_CACHE.insert(cache_key, keyword.clone());
+        keyword
+    }
+
+    /// Extracts the first (localized) `img_center` alias from a
+    /// `meta=siteinfo&siprop=magicwords` response.
+    fn parse_image_center_keyword(siteinfo: &Value) -> Option<String> {
+        siteinfo["query"]["magicwords"]
+            .as_array()?
+            .iter()
+            .find(|word| word["name"].as_str() == Some("img_center"))?
+            .get("aliases")?
+            .as_array()?
+            .first()?
+            .as_str()
+            .filter(|alias| !alias.is_empty())
+            .map(str::to_string)
     }
 
     pub const fn simulate(&self) -> bool {
@@ -228,5 +293,64 @@ mod tests {
     async fn test_local_file_namespace_prefix_nonempty() {
         let pp = make_page_params().await;
         assert!(!pp.local_file_namespace_prefix().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_image_center_keyword_nonempty() {
+        let pp = make_page_params().await;
+        assert!(!pp.image_center_keyword().is_empty());
+    }
+
+    // --- image_center_keyword parsing ---
+
+    #[test]
+    fn test_parse_image_center_keyword_uses_localized_alias() {
+        let siteinfo = serde_json::json!({
+            "query": {
+                "magicwords": [
+                    { "name": "img_left", "aliases": ["يسار", "left"] },
+                    { "name": "img_center", "aliases": ["مركز", "center", "centre"] }
+                ]
+            }
+        });
+        assert_eq!(
+            PageParams::parse_image_center_keyword(&siteinfo),
+            Some("مركز".to_string())
+        );
+    }
+
+    #[test]
+    fn test_parse_image_center_keyword_falls_back_to_english_alias() {
+        let siteinfo = serde_json::json!({
+            "query": { "magicwords": [{ "name": "img_center", "aliases": ["center"] }] }
+        });
+        assert_eq!(
+            PageParams::parse_image_center_keyword(&siteinfo),
+            Some("center".to_string())
+        );
+    }
+
+    #[test]
+    fn test_parse_image_center_keyword_missing_entry() {
+        let siteinfo = serde_json::json!({
+            "query": { "magicwords": [{ "name": "img_left", "aliases": ["left"] }] }
+        });
+        assert_eq!(PageParams::parse_image_center_keyword(&siteinfo), None);
+    }
+
+    #[test]
+    fn test_parse_image_center_keyword_empty_aliases() {
+        let siteinfo = serde_json::json!({
+            "query": { "magicwords": [{ "name": "img_center", "aliases": [] }] }
+        });
+        assert_eq!(PageParams::parse_image_center_keyword(&siteinfo), None);
+    }
+
+    #[test]
+    fn test_parse_image_center_keyword_malformed_response() {
+        assert_eq!(
+            PageParams::parse_image_center_keyword(&serde_json::json!({})),
+            None
+        );
     }
 }

@@ -240,6 +240,10 @@ impl ListeriaList {
         self.page_params.local_file_namespace_prefix()
     }
 
+    pub fn image_center_keyword(&self) -> &str {
+        self.page_params.image_center_keyword()
+    }
+
     pub fn get_wiki(&self) -> Option<Wiki> {
         let wiki = self.page_params.wiki();
         self.page_params.config().get_wiki(wiki).cloned()
@@ -1183,6 +1187,10 @@ impl crate::render_context::RenderContext for ListeriaList {
 
     fn local_file_namespace_prefix(&self) -> &str {
         ListeriaList::local_file_namespace_prefix(self)
+    }
+
+    fn image_center_keyword(&self) -> &str {
+        ListeriaList::image_center_keyword(self)
     }
 
     fn column(&self, colnum: usize) -> Option<&crate::column::Column> {

@@ -140,9 +140,10 @@ impl ResultCellPart {
         }
         let thumb = list.thumbnail_size();
         format!(
-            "[[{}:{}|center|{}px]]",
+            "[[{}:{}|{}|{}px]]",
             list.local_file_namespace_prefix(),
             file,
+            list.image_center_keyword(),
             thumb
         )
     }
