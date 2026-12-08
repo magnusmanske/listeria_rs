@@ -16,7 +16,7 @@ impl super::ListProcessor {
                 list.load_row_entities().await?;
                 let datatype = list.ecw().get_datatype_for_property(&p).await;
                 list.profile("AFTER list::process_assign_sections 1").await;
-                Self::get_section_names_for_rows(list, &p, &datatype).await?
+                Self::get_section_names_for_rows(list, &p, &datatype).await
             }
             SectionType::SparqlVariable(v) => {
                 list.profile("AFTER list::process_assign_sections 1").await;
@@ -46,33 +46,23 @@ impl super::ListProcessor {
         Ok(())
     }
 
+    /// The section name of each row: its sort key for `section_property`.
+    /// For an item value that is already the item's label (the items were
+    /// loaded with the list's other entities, see `gather_items_section`), so
+    /// the names must not be looked up as entity ids again: doing so asked
+    /// Wikidata for entities such as "human", retrying for many seconds.
     async fn get_section_names_for_rows(
         list: &mut ListeriaList,
         section_property: &str,
         datatype: &SnakDataType,
-    ) -> Result<Vec<String>> {
-        let mut section_names_q: Vec<String> = Vec::with_capacity(list.results().len());
+    ) -> Vec<String> {
+        let mut section_names = Vec::with_capacity(list.results().len());
         for (index, row) in list.results().iter().enumerate() {
             coop::yield_every(index).await;
-            section_names_q.push(row.get_sortkey_prop(section_property, list, datatype).await);
+            section_names.push(row.get_sortkey_prop(section_property, list, datatype).await);
         }
         list.profile("AFTER list::process_assign_sections 2").await;
-
-        let mut unique_q = section_names_q.clone();
-        unique_q.sort();
-        unique_q.dedup();
-
-        list.ecw().load_entities(list.wb_api(), &unique_q).await?;
-        list.profile("AFTER list::process_assign_sections (load_entities) 3a")
-            .await;
-
-        let mut section_names = Vec::with_capacity(section_names_q.len());
-        for (index, q) in section_names_q.into_iter().enumerate() {
-            coop::yield_every(index).await;
-            let label = list.get_label_with_fallback(&q).await;
-            section_names.push(label);
-        }
-        Ok(section_names)
+        section_names
     }
 
     fn get_section_names_for_rows_sparql(list: &ListeriaList, variable: &str) -> Vec<String> {
