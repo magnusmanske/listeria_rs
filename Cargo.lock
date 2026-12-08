@@ -1912,9 +1912,9 @@ checksum = "7ebb8d8732c6a6df3d8f032a82911cfc747e00efb95cc46e8d0acd5b5b88570c"
 
 [[package]]
 name = "mediawiki"
-version = "0.5.4"
+version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36266ffc2a52b09689c9683e57a3ba81cbf5b6c06cc265b2b3100bfa8344e1e1"
+checksum = "0690d6bb42b47a4374afc0440aea6477e5ecbde8c010da4b02a83d38cde47885"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
