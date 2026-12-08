@@ -53,6 +53,8 @@
     "max_concurrent_entry_queries": 250,
     "max_local_cached_entities": 1000,
     "api_timeout": 600,
+    "maxlag_retry_attempts": 15,
+    "maxlag_retry_delay_sec": 300,
     "ms_delay_after_edit": 100,
     "location_regions":["dewiki"],
     "default_thumbnail_size" : 128 ,

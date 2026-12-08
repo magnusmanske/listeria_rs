@@ -159,8 +159,7 @@ impl MainCommands {
     /// Processes a single page and updates it with generated list content.
     async fn update_page(&self, page_title: &str, api_url: &str) -> Result<String> {
         let mut mw_api = wikimisc::mediawiki::api::Api::new(api_url).await?;
-        mw_api.set_user_agent(crate::LISTERIA_USER_AGENT);
-        mw_api.set_oauth2(self.config.oauth2_token());
+        self.config.configure_mediawiki_api(&mut mw_api);
 
         let mw_api = Arc::new(mw_api);
         let mut page = ListeriaPage::new(self.config.clone(), mw_api, page_title.into()).await?;
@@ -208,7 +207,9 @@ impl MainCommands {
                 self.config
                     .mw_api_circuit_breaker(crate::configuration::MW_API_ENTITIES_KEY),
             );
-        let api = wikimisc::mediawiki::api::Api::new("https://www.wikidata.org/w/api.php").await?;
+        let mut api =
+            wikimisc::mediawiki::api::Api::new("https://www.wikidata.org/w/api.php").await?;
+        self.config.configure_mediawiki_api(&mut api);
         ecw.load_entities(&api, &items).await?;
 
         let mut first = true;

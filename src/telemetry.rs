@@ -21,6 +21,7 @@ const STATUS_FAIL: &str = "FAIL";
 const PAGE_STATUSES: &[&str] = &[
     "OK",
     "FAIL",
+    "RETRY",
     "DELETED",
     "INVALID",
     "TRANSLATION",
@@ -135,6 +136,8 @@ mod tests {
     fn test_page_status_label_known() {
         assert_eq!(page_status_label("OK"), "OK");
         assert_eq!(page_status_label("DEFERRED"), "DEFERRED");
+        // Transient failures that are queued for another attempt.
+        assert_eq!(page_status_label("RETRY"), "RETRY");
     }
 
     #[test]

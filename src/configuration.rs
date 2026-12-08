@@ -45,6 +45,22 @@ const DEFAULT_MAX_LIST_ITEMS: usize = 20_000;
 /// a list from being rendered in the first place.
 const DEFAULT_MAX_LIST_CELLS: usize = 200_000;
 
+/// Default for `maxlag_retry_attempts`.
+///
+/// A wiki that is lagging refuses edits with `maxlag`. The MediaWiki client
+/// waits the lag the wiki reports (usually 5 s) and tries again; five tries
+/// (the `mediawiki` crate's default) ride out only ~25 s, which a longer
+/// replication spike outlasts. Fifteen tries cover roughly a minute, still
+/// well inside `page_timeout_sec`.
+const DEFAULT_MAXLAG_RETRY_ATTEMPTS: u64 = 15;
+
+/// Default for `maxlag_retry_delay_sec`.
+///
+/// After the client has exhausted its `maxlag` retries, the page is re-queued
+/// for another attempt after this pause. Short enough that the update is not
+/// pushed behind the whole queue, long enough not to hammer a lagging wiki.
+const DEFAULT_MAXLAG_RETRY_DELAY_SEC: u64 = 300;
+
 /// Circuit-breaker key for the Wikidata entity-loading API (`wbgetentities`).
 /// Used by [`EntityContainerWrapper`] so a flapping Wikidata API doesn't keep
 /// hammering through every page's entity load.
@@ -165,6 +181,12 @@ pub struct Configuration {
     max_local_cached_entities: usize,
     max_concurrent_entry_queries: usize,
     api_timeout: u64,
+    /// How often the MediaWiki client retries an edit while the wiki reports
+    /// database replication lag (`maxlag`).
+    maxlag_retry_attempts: u64,
+    /// Seconds a page whose edit failed on `maxlag` waits before it is queued
+    /// for another attempt.
+    maxlag_retry_delay_sec: u64,
     /// Wall-clock budget for processing a single page (seconds). Bounds the
     /// worst-case time a slow SPARQL endpoint or hung MediaWiki API can hold a
     /// dispatcher slot. On expiry the page is marked FAIL in the queue so it
@@ -270,6 +292,8 @@ impl Default for Configuration {
             max_local_cached_entities: 0,
             max_concurrent_entry_queries: 0,
             api_timeout: 0,
+            maxlag_retry_attempts: DEFAULT_MAXLAG_RETRY_ATTEMPTS,
+            maxlag_retry_delay_sec: DEFAULT_MAXLAG_RETRY_DELAY_SEC,
             page_timeout_sec: 0,
             db_query_timeout_sec: 0,
             ms_delay_after_edit: None,
@@ -686,6 +710,28 @@ impl Configuration {
         Duration::from_secs(self.api_timeout)
     }
 
+    /// How often the MediaWiki client retries an edit while the wiki reports
+    /// replication lag (`maxlag`), before returning the error to the caller.
+    pub const fn maxlag_retry_attempts(&self) -> u64 {
+        self.maxlag_retry_attempts
+    }
+
+    /// Seconds a page whose edit failed on `maxlag` waits before the queue
+    /// picks it up again.
+    pub const fn maxlag_retry_delay_sec(&self) -> u64 {
+        self.maxlag_retry_delay_sec
+    }
+
+    /// Applies the settings every MediaWiki API handle of the bot shares: its
+    /// user agent, the OAuth2 token used for editing, and the `maxlag` retry
+    /// budget. Handles still set what is specific to them (e.g. the edit
+    /// delay) on top.
+    pub fn configure_mediawiki_api(&self, api: &mut Api) {
+        api.set_user_agent(crate::LISTERIA_USER_AGENT);
+        api.set_oauth2(&self.oauth2_token);
+        api.set_max_retry_attempts(self.maxlag_retry_attempts);
+    }
+
     /// Wall-clock budget for processing one page end-to-end.
     /// Used by the dispatch loop to abort and re-queue a stuck page.
     pub const fn page_timeout(&self) -> Duration {
@@ -909,6 +955,12 @@ impl Configuration {
         if self.api_timeout == 0 {
             return Err(anyhow!("api_timeout must be > 0"));
         }
+        if self.maxlag_retry_attempts == 0 {
+            return Err(anyhow!("maxlag_retry_attempts must be > 0"));
+        }
+        if self.maxlag_retry_delay_sec == 0 {
+            return Err(anyhow!("maxlag_retry_delay_sec must be > 0"));
+        }
         if self.max_concurrent_entry_queries == 0 {
             return Err(anyhow!("max_concurrent_entry_queries must be > 0"));
         }
@@ -992,13 +1044,11 @@ impl Configuration {
             self.mysql = Some(j["mysql"].to_owned());
         }
 
-        let oauth2_token = self.oauth2_token.to_owned();
         if let Some(o) = j["apis"].as_object() {
             for (k, v) in o.iter() {
                 if let (name, Some(url)) = (k.as_str(), v.as_str()) {
                     let mut api = Api::new(url).await?;
-                    api.set_user_agent(crate::LISTERIA_USER_AGENT);
-                    api.set_oauth2(&oauth2_token);
+                    self.configure_mediawiki_api(&mut api);
                     self.wb_apis.insert(name.to_string(), Arc::new(api));
                 }
             }
@@ -1191,6 +1241,12 @@ impl Configuration {
             .and_then(|u| u.try_into().ok())
             .unwrap_or(5);
         self.api_timeout = j["api_timeout"].as_u64().unwrap_or(360);
+        self.maxlag_retry_attempts = j["maxlag_retry_attempts"]
+            .as_u64()
+            .unwrap_or(DEFAULT_MAXLAG_RETRY_ATTEMPTS);
+        self.maxlag_retry_delay_sec = j["maxlag_retry_delay_sec"]
+            .as_u64()
+            .unwrap_or(DEFAULT_MAXLAG_RETRY_DELAY_SEC);
         self.page_timeout_sec = j["page_timeout_sec"].as_u64().unwrap_or(600);
         self.db_query_timeout_sec = j["db_query_timeout_sec"].as_u64().unwrap_or(30);
         self.ms_delay_after_edit = j["ms_delay_after_edit"].as_u64();
@@ -1487,6 +1543,24 @@ mod tests {
         assert!(config.validate().is_err());
     }
 
+    #[test]
+    fn test_validate_zero_maxlag_retry_attempts() {
+        // A zero budget would give up on the first `maxlag` response, which
+        // is exactly what the retry budget exists to avoid.
+        let mut config = valid_config();
+        config.maxlag_retry_attempts = 0;
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn test_validate_zero_maxlag_retry_delay_sec() {
+        // A zero delay would put the page straight back at the front of the
+        // queue, a hot loop against the lagging wiki.
+        let mut config = valid_config();
+        config.maxlag_retry_delay_sec = 0;
+        assert!(config.validate().is_err());
+    }
+
     // ── check_for_shadow_images ────────────────────────────────────────────
 
     #[test]
@@ -1762,6 +1836,19 @@ mod tests {
         assert_eq!(config.api_timeout, 360);
         assert_eq!(config.max_threads, 8);
         assert_eq!(config.max_local_cached_entities, 5000);
+        assert_eq!(config.maxlag_retry_attempts, 15);
+        assert_eq!(config.maxlag_retry_delay_sec, 300);
+    }
+
+    #[test]
+    fn test_new_from_json_misc_reads_maxlag_retry_settings() {
+        let mut config = Configuration::default();
+        config.new_from_json_misc(&serde_json::json!({
+            "maxlag_retry_attempts": 30,
+            "maxlag_retry_delay_sec": 900,
+        }));
+        assert_eq!(config.maxlag_retry_attempts(), 30);
+        assert_eq!(config.maxlag_retry_delay_sec(), 900);
     }
 
     #[test]

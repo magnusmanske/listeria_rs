@@ -181,8 +181,7 @@ impl WikiApis {
             .await?;
         // The `Api` sends its own user agent with every request, whatever
         // the client was built with.
-        mw_api.set_user_agent(crate::LISTERIA_USER_AGENT);
-        mw_api.set_oauth2(self.config.oauth2_token());
+        self.config.configure_mediawiki_api(&mut mw_api);
         mw_api.set_edit_delay(self.config.ms_delay_after_edit()); // Slow down editing a bit
         Ok(Arc::new(mw_api))
     }

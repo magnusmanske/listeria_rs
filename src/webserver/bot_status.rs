@@ -18,7 +18,15 @@ use wikimisc::title::{page_url, percent_encode, ucfirst};
 /// Most pages listed for a status of a wiki.
 const MAX_LISTED_PAGES: usize = 10_000;
 /// The statuses shown for each wiki, in this order; any others it has follow.
-const MAIN_STATUSES: &[&str] = &["OK", "FAIL", "PAUSED", "TRANSLATION", "RUNNING", "WAITING"];
+const MAIN_STATUSES: &[&str] = &[
+    "OK",
+    "FAIL",
+    "RETRY",
+    "PAUSED",
+    "TRANSLATION",
+    "RUNNING",
+    "WAITING",
+];
 /// The group of wikis whose server is unknown.
 const OTHER_GROUP: &str = "other";
 
@@ -417,6 +425,7 @@ mod tests {
             [
                 "OK",
                 "FAIL",
+                "RETRY",
                 "PAUSED",
                 "TRANSLATION",
                 "RUNNING",

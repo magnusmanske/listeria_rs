@@ -15,6 +15,15 @@ pub struct PageStatusRepository {
     pool: DatabasePool,
 }
 
+/// One write to a page's `pagestatus` row: when the dispatcher may pick the
+/// page up again (`timestamp`), whether it jumps the queue (`priority`), and
+/// the label a DB timeout reports (`context`).
+struct StatusWrite {
+    timestamp: String,
+    priority: &'static str,
+    context: &'static str,
+}
+
 impl PageStatusRepository {
     pub const fn new(pool: DatabasePool) -> Self {
         Self { pool }
@@ -106,21 +115,80 @@ impl PageStatusRepository {
         status: &str,
         message: &str,
     ) -> Result<()> {
+        let write = StatusWrite {
+            timestamp: Self::timestamp_now(),
+            priority: if status == "RUNNING" {
+                "`priority`"
+            } else {
+                "0"
+            },
+            context: "update_page_status",
+        };
+        self.set_page_status(page, wiki, status, message, write)
+            .await
+    }
+
+    /// Queues a page for another attempt after `delay_sec`, ahead of the normal
+    /// queue: the failure was transient (e.g. the wiki was lagging), so the
+    /// page should not wait behind the whole backlog of older pages.
+    ///
+    /// The timestamp lies in the future; [`Self::find_priority_page`] and
+    /// [`Self::find_oldest_page`] skip such rows until it is due.
+    pub async fn schedule_retry(
+        &self,
+        page: &str,
+        wiki: &str,
+        status: &str,
+        message: &str,
+        delay_sec: u64,
+    ) -> Result<()> {
+        let write = StatusWrite {
+            timestamp: Self::timestamp_after(delay_sec),
+            priority: "1",
+            context: "schedule_retry",
+        };
+        self.set_page_status(page, wiki, status, message, write)
+            .await
+    }
+
+    /// `YYYYMMDDHHMMSS` for now, the format of the `timestamp` column.
+    fn timestamp_now() -> String {
+        Utc::now().format("%Y%m%d%H%M%S").to_string()
+    }
+
+    /// [`Self::timestamp_now`] shifted `delay_sec` seconds into the future.
+    fn timestamp_after(delay_sec: u64) -> String {
+        let delay = i64::try_from(delay_sec).unwrap_or(i64::MAX);
+        Utc::now()
+            .checked_add_signed(chrono::Duration::seconds(delay))
+            .unwrap_or_else(Utc::now)
+            .format("%Y%m%d%H%M%S")
+            .to_string()
+    }
+
+    /// Writes one status row. `priority` is a SQL fragment: `` `priority` ``
+    /// keeps the current value (RUNNING), `'0'` and `'1'` reset it.
+    async fn set_page_status(
+        &self,
+        page: &str,
+        wiki: &str,
+        status: &str,
+        message: &str,
+        write: StatusWrite,
+    ) -> Result<()> {
+        let StatusWrite {
+            timestamp,
+            priority,
+            context,
+        } = write;
         self.pool
-            .with_timeout("update_page_status", || async {
-                let now: DateTime<Utc> = Utc::now();
-                let timestamp = now.format("%Y%m%d%H%M%S").to_string();
+            .with_timeout(context, || async {
                 let p = params! {
                     "wiki" => wiki,
                     "page" => page,
                     "timestamp" => timestamp,
                     "status" => status,
                     "message" => message.chars().take(200).collect::<String>(),
-                };
-                let priority = if status == "RUNNING" {
-                    "`priority`"
-                } else {
-                    "0"
                 };
                 let sql = format!(
                     "UPDATE `pagestatus` SET
@@ -168,16 +236,21 @@ impl PageStatusRepository {
     /// Queues a page for an update ahead of the others (the website's
     /// "update" links): WAITING with priority, added to the queue if it is
     /// not there yet.
+    ///
+    /// The timestamp is reset to now so an explicit request is honoured
+    /// immediately, even if the page was waiting out a scheduled retry.
     pub async fn request_update(&self, wiki_id: u64, page: &str) -> Result<()> {
         self.pool
             .with_timeout("request_update", || async {
-                let sql = "INSERT INTO `pagestatus` (`wiki`,`page`,`status`,`query_sparql`,`message`,`priority`) \
-                    VALUES (:wiki_id,:page,'WAITING','','',1) \
-                    ON DUPLICATE KEY UPDATE `status`='WAITING',`priority`=1";
+                let timestamp = Self::timestamp_now();
+                let sql =
+                    "INSERT INTO `pagestatus` (`wiki`,`page`,`status`,`query_sparql`,`message`,`priority`,`timestamp`) \
+                    VALUES (:wiki_id,:page,'WAITING','','',1,:timestamp) \
+                    ON DUPLICATE KEY UPDATE `status`='WAITING',`priority`=1,`timestamp`=:timestamp";
                 self.pool
                     .get_conn()
                     .await?
-                    .exec_drop(sql, params! {wiki_id, page})
+                    .exec_drop(sql, params! {wiki_id, page, timestamp})
                     .await?;
                 Ok(())
             })
@@ -185,6 +258,9 @@ impl PageStatusRepository {
     }
 
     /// Returns the highest-priority waiting page, if any.
+    ///
+    /// Rows scheduled for a later retry carry a future `timestamp` and are
+    /// skipped until it is due.
     pub async fn find_priority_page(
         &self,
         ids: &str,
@@ -198,13 +274,17 @@ impl PageStatusRepository {
             AND wikis.status='ACTIVE'
             AND pagestatus.status NOT IN ({ignore_status})
             AND pagestatus.id NOT IN ({ids})
+            AND pagestatus.timestamp <= :now
             ORDER BY pagestatus.timestamp
             LIMIT 1"
         );
-        Ok(self.get_page_for_sql(&sql).await)
+        Ok(self.get_page_for_sql(&sql, Self::timestamp_now()).await)
     }
 
     /// Returns the oldest waiting page that is not in `ids` or `ignore_status`.
+    ///
+    /// Like [`Self::find_priority_page`], rows whose retry is not yet due are
+    /// left alone.
     pub async fn find_oldest_page(
         &self,
         ids: &str,
@@ -217,13 +297,14 @@ impl PageStatusRepository {
             AND wikis.status='ACTIVE'
             AND pagestatus.status NOT IN ({ignore_status})
             AND pagestatus.id NOT IN ({ids})
+            AND pagestatus.timestamp <= :now
             ORDER BY pagestatus.timestamp
             LIMIT 1"
         );
-        Ok(self.get_page_for_sql(&sql).await)
+        Ok(self.get_page_for_sql(&sql, Self::timestamp_now()).await)
     }
 
-    async fn get_page_for_sql(&self, sql: &str) -> Option<PageToProcess> {
+    async fn get_page_for_sql(&self, sql: &str, now: String) -> Option<PageToProcess> {
         // The Option-returning signature drops the error context; wrap in a
         // timeout-aware closure so a wedged query at least gets logged before
         // being converted to None.
@@ -234,7 +315,7 @@ impl PageStatusRepository {
                     .pool
                     .get_conn()
                     .await?
-                    .exec_iter(sql, ())
+                    .exec_iter(sql, params! {now})
                     .await?
                     .map_and_drop(PageToProcess::from_row)
                     .await?;
@@ -253,9 +334,9 @@ impl PageStatusRepository {
 
 #[cfg(test)]
 mod tests {
-    // Pure-logic tests below mirror the priority fragment the repository
-    // constructs inline; they don't reach into the repository itself, so no
-    // `use super::*` is needed.
+    // Pure-logic tests below mirror the fragments the repository constructs
+    // inline, plus the timestamp helpers; they don't reach into the database.
+    use super::PageStatusRepository;
 
     /// Verify that the priority SQL fragment is consistent with what the
     /// repository generates. This mirrors the logic previously tested in
@@ -281,5 +362,21 @@ mod tests {
             };
             assert_eq!(fragment, "0", "status={status} should reset priority");
         }
+    }
+
+    #[test]
+    fn test_timestamp_now_has_the_column_format() {
+        let timestamp = PageStatusRepository::timestamp_now();
+        assert_eq!(timestamp.len(), 14);
+        assert!(timestamp.chars().all(|c| c.is_ascii_digit()));
+    }
+
+    #[test]
+    fn test_timestamp_after_lies_in_the_future() {
+        // The format sorts chronologically, which is what the dispatcher
+        // relies on to defer a retry.
+        let now = PageStatusRepository::timestamp_now();
+        let later = PageStatusRepository::timestamp_after(300);
+        assert!(later > now, "{later} should sort after {now}");
     }
 }

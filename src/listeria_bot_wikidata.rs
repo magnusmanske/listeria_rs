@@ -160,9 +160,24 @@ impl ListeriaBot for ListeriaBotWikidata {
         };
         let mut wpr = bot.process_page(page.title(), Some(page.id())).await;
         wpr.standardize_message();
-        self.pagestatus
-            .update_page_status(wpr.page(), wpr.wiki(), wpr.result(), wpr.message())
-            .await?;
+        if wpr.result() == "RETRY" {
+            // A transient failure (the wiki was lagging when the edit was
+            // saved): queue it again soon instead of leaving it behind the
+            // whole backlog of older pages.
+            self.pagestatus
+                .schedule_retry(
+                    wpr.page(),
+                    wpr.wiki(),
+                    wpr.result(),
+                    wpr.message(),
+                    self.config.maxlag_retry_delay_sec(),
+                )
+                .await?;
+        } else {
+            self.pagestatus
+                .update_page_status(wpr.page(), wpr.wiki(), wpr.result(), wpr.message())
+                .await?;
+        }
         Ok(wpr)
     }
 }

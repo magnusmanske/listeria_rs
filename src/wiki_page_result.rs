@@ -78,6 +78,15 @@ impl WikiPageResult {
             self.message = "CIRCUIT_OPEN".into();
             return;
         }
+        // A wiki that is lagging refuses edits (`maxlag`). The MediaWiki client
+        // has already waited the reported lag and retried, so the page itself
+        // is fine: retry it after a pause rather than leaving it at the back of
+        // the queue, where the transient lag would keep it for hours.
+        if self.message.contains("MAXLAG") {
+            self.result = "RETRY".into();
+            self.message = "MAXLAG".into();
+            return;
+        }
         if self
             .message
             .contains("This page is a translation of the page")
@@ -204,6 +213,21 @@ mod tests {
         result.standardize_message();
 
         assert_eq!(result.message(), "104_RESET_BY_PEER");
+    }
+
+    #[test]
+    fn test_standardize_message_maxlag_requests_retry() {
+        let mut result = WikiPageResult::new(
+            "wikidatawiki",
+            "Test",
+            "FAIL",
+            "Max attempts reached [MAXLAG] after 5 attempts, cumulative maxlag 25".to_string(),
+        );
+
+        result.standardize_message();
+
+        assert_eq!(result.result(), "RETRY");
+        assert_eq!(result.message(), "MAXLAG");
     }
 
     #[test]
