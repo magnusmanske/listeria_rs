@@ -162,8 +162,8 @@ impl ListeriaBot for ListeriaBotWikidata {
         wpr.standardize_message();
         if wpr.result() == "RETRY" {
             // A transient failure (the wiki was lagging when the edit was
-            // saved): queue it again soon instead of leaving it behind the
-            // whole backlog of older pages.
+            // saved, or replied with an error page): queue it again soon
+            // instead of leaving it behind the whole backlog of older pages.
             self.pagestatus
                 .schedule_retry(
                     wpr.page(),

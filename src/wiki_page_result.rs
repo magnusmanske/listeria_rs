@@ -1,5 +1,6 @@
 //! Result tracking for processed wiki pages.
 
+use crate::page_operations::NON_JSON_RESPONSE;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
@@ -85,6 +86,14 @@ impl WikiPageResult {
         if self.message.contains("MAXLAG") {
             self.result = "RETRY".into();
             self.message = "MAXLAG".into();
+            return;
+        }
+        // The wiki replied with an error page instead of JSON, mostly in short
+        // bursts when it is overloaded. Like `maxlag`, that is no fault of the
+        // page, which would otherwise wait for the whole queue as a FAIL.
+        if self.message.contains(NON_JSON_RESPONSE) {
+            self.result = "RETRY".into();
+            self.message = NON_JSON_RESPONSE.into();
             return;
         }
         if self
@@ -228,6 +237,40 @@ mod tests {
 
         assert_eq!(result.result(), "RETRY");
         assert_eq!(result.message(), "MAXLAG");
+    }
+
+    #[test]
+    fn test_standardize_message_non_json_response_requests_retry() {
+        let mut result = WikiPageResult::new(
+            "wikidatawiki",
+            "Test",
+            "FAIL",
+            format!(
+                "{NON_JSON_RESPONSE}: the MediaWiki API did not reply with JSON \
+                 (expected value at line 1 column 1)"
+            ),
+        );
+
+        result.standardize_message();
+
+        assert_eq!(result.result(), "RETRY");
+        assert_eq!(result.message(), NON_JSON_RESPONSE);
+    }
+
+    #[test]
+    fn test_standardize_message_sparql_syntax_error_is_not_retried() {
+        // A SPARQL endpoint's non-JSON reply is a query problem, not the wiki's.
+        let mut result = WikiPageResult::new(
+            "wikidatawiki",
+            "Test",
+            "FAIL",
+            "expected value at line 1 column 1: SPARQL-QUERY: SELECT".to_string(),
+        );
+
+        result.standardize_message();
+
+        assert_eq!(result.result(), "FAIL");
+        assert_eq!(result.message(), "SPARQL_ERROR");
     }
 
     #[test]

@@ -56,8 +56,9 @@ const DEFAULT_MAXLAG_RETRY_ATTEMPTS: u64 = 15;
 
 /// Default for `maxlag_retry_delay_sec`.
 ///
-/// After the client has exhausted its `maxlag` retries, the page is re-queued
-/// for another attempt after this pause. Short enough that the update is not
+/// After the client has exhausted its `maxlag` retries, or the wiki replied
+/// with an error page instead of JSON, the page is re-queued for another
+/// attempt after this pause. Short enough that the update is not
 /// pushed behind the whole queue, long enough not to hammer a lagging wiki.
 const DEFAULT_MAXLAG_RETRY_DELAY_SEC: u64 = 300;
 

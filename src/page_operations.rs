@@ -7,6 +7,7 @@ use anyhow::{Result, anyhow};
 use std::collections::HashMap;
 use std::fmt::Display;
 use std::time::Duration;
+use wikimisc::mediawiki::media_wiki_error::MediaWikiError;
 use wikimisc::retry::{Retry, RetryPolicy};
 
 /// Max MediaWiki API attempts per request (1 initial + retries).
@@ -37,6 +38,24 @@ fn log_mw_api_retry<E: Display>(retry: &Retry<'_, E>) {
         error = %retry.error,
         "external call failed; retrying"
     );
+}
+
+/// Marks the error of a MediaWiki API reply that was not JSON; such a page is
+/// tried again soon (`WikiPageResult::standardize_message`).
+pub const NON_JSON_RESPONSE: &str = "NON_JSON_RESPONSE";
+
+/// Converts a MediaWiki client error. The client parses every reply body as
+/// JSON, whatever its HTTP status, so an error page (a 5xx from the CDN or the
+/// application servers while the wiki is overloaded) arrives as a bare JSON
+/// syntax error such as "expected value at line 1 column 1". Saying so tells
+/// it apart from a problem with the page.
+fn mw_api_error(error: MediaWikiError) -> anyhow::Error {
+    match error {
+        MediaWikiError::Serde(e) => {
+            anyhow!("{NON_JSON_RESPONSE}: the MediaWiki API did not reply with JSON ({e})")
+        }
+        other => other.into(),
+    }
 }
 
 /// MediaWiki's default `$wgMaxArticleSize` (2048 KiB). Edits above this are
@@ -121,7 +140,7 @@ impl PageOperations {
                         },
                     )
                     .await
-                    .map_err(anyhow::Error::from)
+                    .map_err(mw_api_error)
             },
         )
         .await
@@ -233,7 +252,7 @@ impl PageOperations {
                         || async { api.post_query_api_json(&params).await },
                     )
                     .await
-                    .map_err(anyhow::Error::from)
+                    .map_err(mw_api_error)
             },
         )
         .await?;
@@ -338,7 +357,7 @@ impl PageOperations {
                     backoff *= 2;
                     attempt += 1;
                 }
-                Err(e) => return Err(e.into()),
+                Err(e) => return Err(mw_api_error(e)),
             }
         }
     }
@@ -376,7 +395,7 @@ impl PageOperations {
                         },
                     )
                     .await
-                    .map_err(anyhow::Error::from)
+                    .map_err(mw_api_error)
             },
         )
         .await?;
@@ -402,6 +421,21 @@ mod tests {
         ListeriaPage::new(config, api, "Test:Page".to_string())
             .await
             .unwrap()
+    }
+
+    #[test]
+    fn test_mw_api_error_names_non_json_replies() {
+        // What the client returns for an HTML error page.
+        let serde_error = serde_json::from_str::<serde_json::Value>("<!DOCTYPE html>").unwrap_err();
+        let message = mw_api_error(MediaWikiError::Serde(serde_error)).to_string();
+        assert!(message.starts_with(NON_JSON_RESPONSE), "{message}");
+        assert!(message.contains("expected value"), "{message}");
+    }
+
+    #[test]
+    fn test_mw_api_error_keeps_other_errors() {
+        let message = mw_api_error(MediaWikiError::String("Login failed".into())).to_string();
+        assert_eq!(message, "Login failed");
     }
 
     #[test]
