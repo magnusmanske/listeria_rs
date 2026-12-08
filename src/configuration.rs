@@ -30,7 +30,20 @@ use wikimisc::wikibase::entity_container::EntityContainer;
 const DEFAULT_MAX_SPARQL_RESPONSE_MB: u64 = 50;
 
 /// Default for `max_list_items`.
-const DEFAULT_MAX_LIST_ITEMS: usize = 50_000;
+///
+/// The bot job runs with a 1 GiB memory limit (see `restart.sh`), and a loaded
+/// item takes ~11 KiB even with only the statements its list reads. 20,000
+/// items are therefore ~220 MiB, leaving room for the rows, the SPARQL table
+/// and the other pages processed in parallel.
+const DEFAULT_MAX_LIST_ITEMS: usize = 20_000;
+
+/// Default for `max_list_cells`.
+///
+/// A list's rows each become a `ResultRow` with one `ResultCell` per column,
+/// so a wide list costs memory beyond its items. The observed OOM at 1 GiB
+/// was a 48,668-item list with 22 columns; capping rows × columns keeps such
+/// a list from being rendered in the first place.
+const DEFAULT_MAX_LIST_CELLS: usize = 200_000;
 
 /// Circuit-breaker key for the Wikidata entity-loading API (`wbgetentities`).
 /// Used by [`EntityContainerWrapper`] so a flapping Wikidata API doesn't keep
@@ -169,6 +182,9 @@ pub struct Configuration {
     max_sparql_response_mb: u64,
     /// Most items a list's query may return; see [`Self::max_list_items`].
     max_list_items: usize,
+    /// Most cells (rows × columns) a list may render; see
+    /// [`Self::max_list_cells`].
+    max_list_cells: usize,
     profiling: bool,
     wikis: HashMap<String, Wiki>,
     is_single_wiki: bool, // Set single wiki mode
@@ -262,6 +278,7 @@ impl Default for Configuration {
             max_sparql_simultaneous: 0,
             max_sparql_response_mb: DEFAULT_MAX_SPARQL_RESPONSE_MB,
             max_list_items: DEFAULT_MAX_LIST_ITEMS,
+            max_list_cells: DEFAULT_MAX_LIST_CELLS,
             profiling: false,
             wikis: HashMap::new(),
             is_single_wiki: false,
@@ -585,6 +602,14 @@ impl Configuration {
         self.max_list_items
     }
 
+    /// The most cells (SPARQL rows × columns) a list may render; a list with
+    /// more is refused before any entity is loaded. Rows and columns drive
+    /// the memory a list needs beyond its entities: every cell becomes a
+    /// [`crate::result_cell::ResultCell`] with one or more parts.
+    pub const fn max_list_cells(&self) -> usize {
+        self.max_list_cells
+    }
+
     /// Maximum number of `wbgetentities` outer batches that may be in flight
     /// concurrently. A value of `1` keeps loading sequential. Clamped to `1`
     /// at the call site (see [`EntityContainerWrapper::new`]) so a misconfigured
@@ -875,6 +900,9 @@ impl Configuration {
         if self.max_list_items == 0 {
             return Err(anyhow!("max_list_items must be > 0"));
         }
+        if self.max_list_cells == 0 {
+            return Err(anyhow!("max_list_cells must be > 0"));
+        }
         if self.max_threads == 0 {
             return Err(anyhow!("max_threads must be > 0"));
         }
@@ -1149,6 +1177,10 @@ impl Configuration {
             .as_u64()
             .and_then(|u| u.try_into().ok())
             .unwrap_or(DEFAULT_MAX_LIST_ITEMS);
+        self.max_list_cells = j["max_list_cells"]
+            .as_u64()
+            .and_then(|u| u.try_into().ok())
+            .unwrap_or(DEFAULT_MAX_LIST_CELLS);
         self.default_thumbnail_size = j["default_thumbnail_size"].as_u64();
         self.max_local_cached_entities = j["max_local_cached_entities"]
             .as_u64()
@@ -1243,6 +1275,11 @@ impl Configuration {
 
     pub const fn with_max_list_items(mut self, max: usize) -> Self {
         self.max_list_items = max;
+        self
+    }
+
+    pub const fn with_max_list_cells(mut self, max: usize) -> Self {
+        self.max_list_cells = max;
         self
     }
 
@@ -2432,6 +2469,22 @@ mod tests {
     #[test]
     fn test_validate_zero_max_list_items() {
         let config = valid_config().with_max_list_items(0);
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn test_max_list_cells() {
+        let mut config = Configuration::default();
+        assert_eq!(config.max_list_cells(), DEFAULT_MAX_LIST_CELLS);
+        config.new_from_json_misc(&serde_json::json!({ "max_list_cells": 7 }));
+        assert_eq!(config.max_list_cells(), 7);
+        config.new_from_json_misc(&serde_json::json!({}));
+        assert_eq!(config.max_list_cells(), DEFAULT_MAX_LIST_CELLS);
+    }
+
+    #[test]
+    fn test_validate_zero_max_list_cells() {
+        let config = valid_config().with_max_list_cells(0);
         assert!(config.validate().is_err());
     }
 }

@@ -533,7 +533,7 @@ impl ListeriaList {
                                 Some(sparql_results.resolve_endpoint()?.url().to_string());
                             self.sparql_table = Arc::new(original);
                             self.sparql_server_decided = true;
-                            return self.check_item_count();
+                            return self.check_list_size();
                         }
                     }
                     sparql_table.set_main_variable(qlever.sparql_main_variable());
@@ -550,7 +550,7 @@ impl ListeriaList {
                     );
                     self.migration = Some(candidate.migration);
                     self.sparql_server_decided = true;
-                    return self.check_item_count();
+                    return self.check_list_size();
                 }
                 Err(e) => {
                     self.sparql_server_note = Some(format!("QLever query failed: {e}"));
@@ -569,7 +569,7 @@ impl ListeriaList {
         sparql_table.set_main_variable(sparql_results.sparql_main_variable());
         self.sparql_table = Arc::new(sparql_table);
         self.sparql_server_decided = true;
-        self.check_item_count()
+        self.check_list_size()
     }
 
     /// The QLever migration this list is about to perform, after a successful
@@ -692,14 +692,34 @@ impl ListeriaList {
         }))
     }
 
-    /// Refuses a list whose query returned more items than `max_list_items`,
-    /// before any of them are loaded: enwiki's list of all ~430,000 items
-    /// with a DOI took the bot past its 5 GiB memory limit within minutes.
-    fn check_item_count(&self) -> Result<()> {
-        let max = self.page_params.config().max_list_items();
+    /// Refuses a list whose query returned more items, or more cells, than the
+    /// configuration allows, before any entity is loaded: enwiki's list of all
+    /// ~430,000 items with a DOI took the bot past its memory limit within
+    /// minutes, and a 48,668-item list with 22 columns did the same at 1 GiB.
+    fn check_list_size(&self) -> Result<()> {
+        let config = self.page_params.config();
+        let max_items = config.max_list_items();
         let count = ResultGenerator::get_item_ids_from_sparql_rows(self)?.len();
-        if count > max {
-            return Err(ListeriaError::TooManyItems { count, max }.into());
+        if count > max_items {
+            return Err(ListeriaError::TooManyItems {
+                count,
+                max: max_items,
+            }
+            .into());
+        }
+
+        let rows = self.sparql_table.len();
+        let columns = self.columns.len().max(1);
+        let cells = rows.saturating_mul(columns);
+        let max_cells = config.max_list_cells();
+        if cells > max_cells {
+            return Err(ListeriaError::TooManyCells {
+                rows,
+                columns,
+                cells,
+                max: max_cells,
+            }
+            .into());
         }
         Ok(())
     }
@@ -1753,6 +1773,46 @@ mod tests {
         #[tokio::test]
         async fn test_item_limit_counts_distinct_items() {
             run_query_with_max_list_items(2).await.unwrap();
+        }
+
+        #[tokio::test]
+        async fn test_too_many_cells_is_an_error() {
+            // Three rows in three columns: the item count (two distinct items)
+            // is fine, but the list is too wide for its cell budget.
+            let server = mock_server_returning(RESULT_TWO_ITEMS).await;
+            let endpoint = SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()));
+            let config = cached_config_clone()
+                .await
+                .with_sparql_endpoint("mock", endpoint)
+                .with_max_list_items(2)
+                .with_max_list_cells(4);
+            let mut list = list_with(config, "|sparql_endpoint=mock|columns=item,label,P31").await;
+
+            let err = list.run_query().await.unwrap_err();
+
+            match err.downcast_ref::<ListeriaError>() {
+                Some(ListeriaError::TooManyCells {
+                    rows,
+                    columns,
+                    cells,
+                    max,
+                }) => assert_eq!((*rows, *columns, *cells, *max), (3, 3, 9, 4)),
+                other => panic!("unexpected error: {other:?}"),
+            }
+        }
+
+        #[tokio::test]
+        async fn test_cell_limit_is_inclusive() {
+            let server = mock_server_returning(RESULT_TWO_ITEMS).await;
+            let endpoint = SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()));
+            let config = cached_config_clone()
+                .await
+                .with_sparql_endpoint("mock", endpoint)
+                .with_max_list_items(2)
+                .with_max_list_cells(9);
+            let mut list = list_with(config, "|sparql_endpoint=mock|columns=item,label,P31").await;
+
+            list.run_query().await.unwrap();
         }
     }
 }

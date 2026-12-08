@@ -26,6 +26,16 @@ pub enum ListeriaError {
     )]
     TooManyItems { count: usize, max: usize },
 
+    #[error(
+        "The query returned {rows} rows in {columns} columns ({cells} cells), more than the {max} cells a list can have; add a LIMIT or narrow the query"
+    )]
+    TooManyCells {
+        rows: usize,
+        columns: usize,
+        cells: usize,
+        max: usize,
+    },
+
     #[error("SPARQL circuit open — endpoint '{0}' is temporarily blocked after repeated failures")]
     SparqlCircuitOpen(String),
 
@@ -73,6 +83,21 @@ mod tests {
         let msg = e.to_string();
         assert!(msg.contains("432628 items"), "{msg}");
         assert!(msg.contains("50000"), "{msg}");
+    }
+
+    #[test]
+    fn test_too_many_cells_message() {
+        let e = ListeriaError::TooManyCells {
+            rows: 48_668,
+            columns: 22,
+            cells: 1_070_696,
+            max: 200_000,
+        };
+        let msg = e.to_string();
+        assert!(msg.contains("48668 rows"), "{msg}");
+        assert!(msg.contains("22 columns"), "{msg}");
+        assert!(msg.contains("1070696 cells"), "{msg}");
+        assert!(msg.contains("200000"), "{msg}");
     }
 
     #[test]

@@ -31,6 +31,8 @@
         "max_connections":8
     },
     "max_sparql_simultaneous": 5,
+    "max_list_items": 20000,
+    "max_list_cells": 200000,
     "sparql_endpoints": {
         "wdqs-v2": {
             "url": "https://query-next.wikidata.org/sparql",
