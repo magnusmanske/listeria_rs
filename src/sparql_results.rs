@@ -272,8 +272,9 @@ impl SparqlResults {
         // silently regress that bound. Wrap the call in a defensive outer
         // timeout so a hung MW API can never block the SPARQL pipeline
         // indefinitely.
+        // POST: a long query in the URL of a GET is refused (HTTP 414).
         let timeout = self.page_params.config().api_timeout();
-        let j = tokio::time::timeout(timeout, api.get_query_api_json(&params))
+        let j = tokio::time::timeout(timeout, api.post_query_api_json(&params))
             .await
             .map_err(|_| {
                 anyhow::anyhow!("expandtemplates timed out after {}s", timeout.as_secs())
@@ -590,6 +591,28 @@ mod tests {
             .expect(expected_calls)
             .mount(server)
             .await;
+    }
+
+    #[tokio::test]
+    async fn test_expand_sparql_templates_handles_long_queries() {
+        // Long queries with templates (e.g. `{{!}}` for `||`, as in the Wiki
+        // Loves Monuments lists) were sent in the URL of a GET and refused
+        // with HTTP 414 URI Too Long.
+        let page_params = page_params_with(cached_config_clone().await).await;
+        let sparql_results = SparqlResults::new(page_params, "wikidata");
+        let filter = "FILTER(?a{{!}}{{!}}?b) ".repeat(1000);
+        let mut sparql = format!("SELECT ?item WHERE {{ {filter}}}");
+        sparql_results
+            .expand_sparql_templates(&mut sparql)
+            .await
+            .unwrap();
+        assert_eq!(
+            sparql,
+            format!(
+                "SELECT ?item WHERE {{ {} }}",
+                "FILTER(?a||?b) ".repeat(1000).trim_end()
+            )
+        );
     }
 
     #[tokio::test]
