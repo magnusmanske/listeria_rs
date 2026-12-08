@@ -21,7 +21,8 @@ const MW_API_MAX_ATTEMPTS: u32 = 3;
 const MW_API_INITIAL_BACKOFF_MS: u64 = 250;
 /// The retry policy for MediaWiki API calls: [`MW_API_MAX_ATTEMPTS`] attempts,
 /// waiting [`MW_API_INITIAL_BACKOFF_MS`] and doubling, every retry logged.
-/// Callers retry every error (`run_if(…, |_| true, …)`).
+/// Callers retry every error (`run_if(…, |_| true, …)`), except that an edit
+/// is not tried again after `maxlag` (see [`is_maxlag`]).
 fn mw_api_retry_policy<E: Display + 'static>() -> RetryPolicy<E> {
     RetryPolicy::new(MW_API_MAX_ATTEMPTS - 1)
         .with_initial_backoff(Duration::from_millis(MW_API_INITIAL_BACKOFF_MS))
@@ -56,6 +57,14 @@ fn mw_api_error(error: MediaWikiError) -> anyhow::Error {
         }
         other => other.into(),
     }
+}
+
+/// Whether the MediaWiki client gave up on an edit because the wiki kept
+/// reporting replication lag. The client has already waited through
+/// `maxlag_retry_attempts` rounds of that, so trying the edit again here only
+/// holds the page for minutes before it is re-queued anyway.
+fn is_maxlag(error: &MediaWikiError) -> bool {
+    error.to_string().contains("[MAXLAG]")
 }
 
 /// MediaWiki's default `$wgMaxArticleSize` (2048 KiB). Edits above this are
@@ -237,8 +246,8 @@ impl PageOperations {
         if let Some(ts) = basetimestamp {
             params.insert("basetimestamp".to_string(), ts.to_string());
         }
-        // Retries on every error, like the other MediaWiki API calls, although
-        // an edit is not idempotent: a POST that landed but whose response was
+        // Retries on every error but `maxlag`, like the other MediaWiki API
+        // calls, although an edit is not idempotent: a POST that landed but whose response was
         // lost is sent again. When `basetimestamp` is set (above), such a
         // repeat becomes an edit conflict rather than a duplicate edit.
         let j = with_breaker(
@@ -248,7 +257,7 @@ impl PageOperations {
                 mw_api_retry_policy()
                     .run_if(
                         "save_wikitext_to_page",
-                        |_| true,
+                        |e| !is_maxlag(e),
                         || async { api.post_query_api_json(&params).await },
                     )
                     .await
@@ -436,6 +445,15 @@ mod tests {
     fn test_mw_api_error_keeps_other_errors() {
         let message = mw_api_error(MediaWikiError::String("Login failed".into())).to_string();
         assert_eq!(message, "Login failed");
+    }
+
+    #[test]
+    fn test_is_maxlag() {
+        let maxlag = MediaWikiError::String(
+            "Max attempts reached [MAXLAG] after 15 attempts, cumulative maxlag 75".into(),
+        );
+        assert!(is_maxlag(&maxlag));
+        assert!(!is_maxlag(&MediaWikiError::String("editconflict".into())));
     }
 
     #[test]
