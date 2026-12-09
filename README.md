@@ -19,9 +19,12 @@ In Wikidata (multi-wiki) mode the bot also migrates lists on the default
 endpoint by itself. When its query uses no Blazegraph-only features (or only
 those the query rewriters can translate), the bot runs it on the QLever
 endpoint named by `qlever_endpoint` (or the first configured endpoint for
-Wikidata's main QLever graph), and only if that succeeds rewrites the query and
-adds `sparql_endpoint=` to the template. If QLever rejects the query, the list
-stays where it was. The decision for every page with a single list whose
+Wikidata's main QLever graph), and only if that succeeds adds
+`sparql_endpoint=` to the template. A query that had to be rewritten is written
+back as well (with `{{!}}` for `|`); one that runs as written, or that uses
+templates and goes to an endpoint that rewrites queries on the fly, is left as
+it is. Templates in a query are expanded before it is checked. If QLever
+rejects the query, the list stays where it was. The decision for every page with a single list whose
 query ran is recorded in the `sparql_server` table (`pagestatus_id`, `server`,
 `note`), even if a later stage fails, so it shows which pages' SPARQL works on
 QLever; `note` explains why a query was not migrated. The table is created at

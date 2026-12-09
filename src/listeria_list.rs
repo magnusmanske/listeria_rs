@@ -12,7 +12,7 @@ use crate::listeria_error::ListeriaError;
 use crate::my_entity::MyEntity;
 use crate::page_params::PageParams;
 use crate::profiling_service::ProfilingService;
-use crate::qlever_migration::{self, QleverMigration};
+use crate::qlever_migration::QleverMigration;
 use crate::result_cell_part::ResultCellPart;
 use crate::result_generator::ResultGenerator;
 use crate::result_row::ResultRow;
@@ -510,7 +510,7 @@ impl ListeriaList {
         // when its query can run on QLever. Try QLever as the primary query:
         // only a successful run is migrated, so a rewrite that QLever rejects
         // falls back to the old endpoint instead of breaking the page.
-        if let Some(candidate) = self.qlever_migration_candidate(&sparql) {
+        if let Some(candidate) = self.qlever_migration_candidate(&sparql).await {
             let mut qlever = self
                 .new_wikibase_sparql_results()
                 .with_used_variables(self.sparql_variables_used())
@@ -633,19 +633,21 @@ impl ListeriaList {
     /// The migration to attempt for this list, if any. Sets
     /// `sparql_server_note` with the reason when it declines, so the
     /// `sparql_server` table explains why a query stays on Blazegraph.
-    fn qlever_migration_candidate(&mut self, sparql: &str) -> Option<QleverCandidate> {
-        match self.qlever_candidate(sparql) {
-            Ok(candidate) => candidate,
-            Err(reason) => {
-                self.sparql_server_note = Some(reason);
-                None
-            }
-        }
+    async fn qlever_migration_candidate(&mut self, sparql: &str) -> Option<QleverCandidate> {
+        let candidate = match self.qlever_target() {
+            Ok(Some((name, endpoint))) => self.qlever_candidate(sparql, name, endpoint).await,
+            Ok(None) => Ok(None),
+            Err(reason) => Err(reason),
+        };
+        candidate.unwrap_or_else(|reason| {
+            self.sparql_server_note = Some(reason);
+            None
+        })
     }
 
-    /// [`Self::qlever_migration_candidate`] without the note side effect, so
-    /// the borrow of `self` ends before the caller mutates it.
-    fn qlever_candidate(&self, sparql: &str) -> Result<Option<QleverCandidate>, String> {
+    /// The name and endpoint of the QLever server this list would migrate
+    /// to, or `None` if it is not a candidate for migration at all.
+    fn qlever_target(&self) -> Result<Option<(String, SparqlEndpoint)>, String> {
         let config = self.page_params.config();
         if config.is_single_wiki() || self.page_params.simulate() {
             return Ok(None);
@@ -682,13 +684,37 @@ impl ListeriaList {
             return Ok(None);
         }
 
-        let query = qlever_migration::translate(sparql, &self.sparql_variables_used())?;
+        Ok(Some((name.to_string(), endpoint.clone())))
+    }
+
+    /// The migration of `sparql` to the QLever `endpoint` called `name`. A
+    /// query with templates is checked as the endpoint will receive it, with
+    /// the templates expanded.
+    async fn qlever_candidate(
+        &self,
+        sparql: &str,
+        name: String,
+        endpoint: SparqlEndpoint,
+    ) -> Result<Option<QleverCandidate>, String> {
+        let mut expanded = sparql.to_string();
+        self.new_wikibase_sparql_results()
+            .expand_sparql_templates(&mut expanded)
+            .await
+            .map_err(|e| format!("cannot expand the query's templates: {e}"))?;
+        let endpoint_rewrites = self
+            .page_params
+            .config()
+            .rewrites_blazegraph_queries(endpoint.url());
+        let migration = QleverMigration::plan(
+            &name,
+            sparql,
+            &expanded,
+            &self.sparql_variables_used(),
+            endpoint_rewrites,
+        )?;
         Ok(Some(QleverCandidate {
-            migration: QleverMigration {
-                endpoint_name: name.to_string(),
-                query,
-            },
-            endpoint: endpoint.clone(),
+            migration,
+            endpoint,
         }))
     }
 
@@ -1501,6 +1527,14 @@ mod tests {
         }
 
         async fn list_with(config: Configuration, extra_params: &str) -> ListeriaList {
+            list_with_query(config, QUERY, extra_params).await
+        }
+
+        async fn list_with_query(
+            config: Configuration,
+            query: &str,
+            extra_params: &str,
+        ) -> ListeriaList {
             let api = crate::test_utils::cached_api("https://www.wikidata.org/w/api.php").await;
             let page_params = Arc::new(
                 PageParams::new(Arc::new(config), api, "Test:Page".to_string())
@@ -1508,7 +1542,7 @@ mod tests {
                     .unwrap(),
             );
             let template = Template::new_from_params(&format!(
-                "Wikidata list|columns=item|sparql={QUERY}{extra_params}"
+                "Wikidata list|columns=item|sparql={query}{extra_params}"
             ))
             .unwrap();
             let mut list = ListeriaList::new(template, page_params).await.unwrap();
@@ -1560,10 +1594,35 @@ mod tests {
             let migration = list.migration().expect("should be migrated");
             assert_eq!(migration.endpoint_name, "qlever");
             assert_eq!(migration.query, QUERY);
+            assert_eq!(migration.template_query, None);
             let decision = list.sparql_server_decision(true).expect("decision");
             assert_eq!(decision.0, "qlever");
             assert_eq!(list.sparql_table.len(), 1);
             assert!(only_sent_query(&server).await.contains(QUERY));
+        }
+
+        #[tokio::test]
+        async fn test_query_with_pipe_is_migrated_without_rewriting_it() {
+            // `{{!}}` is a pipe in the query. A query that needs no rewrite
+            // keeps its text; only `sparql_endpoint=` is added.
+            let server = mock_server().await;
+            let endpoint = SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()));
+            let config = cached_config_clone()
+                .await
+                .with_sparql_endpoint("qlever", endpoint)
+                .with_qlever_endpoint("qlever");
+            let query = "SELECT ?item WHERE { ?item mt:P1{{!}}mt:P2 m:Q1 }";
+            let mut list = list_with_query(config, query, "").await;
+
+            list.run_query().await.unwrap();
+
+            let migration = list.migration().expect("should be migrated");
+            assert_eq!(migration.template_query, None);
+            assert!(
+                only_sent_query(&server)
+                    .await
+                    .contains("?item mt:P1|mt:P2 m:Q1")
+            );
         }
 
         #[tokio::test]
@@ -1595,7 +1654,7 @@ mod tests {
             let mut list = list_with(config, "").await;
 
             let query = "SELECT ?item WHERE { SERVICE wikibase:mwapi { } }";
-            assert!(list.qlever_migration_candidate(query).is_none());
+            assert!(list.qlever_migration_candidate(query).await.is_none());
             assert!(
                 list.sparql_server_note
                     .as_deref()

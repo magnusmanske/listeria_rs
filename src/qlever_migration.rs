@@ -4,14 +4,15 @@
 //! using the wikibase's default (WDQS v1, Blazegraph). When its query is
 //! already standard SPARQL, or only uses features the rewriters in
 //! [`wikimisc::sparql_rewrite`] translate, the bot can move the list over on
-//! its own: it writes the rewritten query back into the template and adds
-//! `sparql_endpoint=<qlever name>`.
+//! its own: it adds `sparql_endpoint=<qlever name>` to the template and, if
+//! the query had to be rewritten, writes the rewritten query back as well.
 //!
-//! [`translate`] is deliberately conservative. It refuses a query it cannot
-//! rewrite *and* store in a template, and any query still using a
-//! Blazegraph-only feature QLever rejects. A query that is refused simply
-//! stays on its current endpoint; the reason is recorded in the
-//! `sparql_server` table's `note` column.
+//! [`translate`] is deliberately conservative. It refuses any query still
+//! using a Blazegraph-only feature QLever rejects, or one that QLever would
+//! silently answer differently. [`QleverMigration::plan`] then decides what
+//! goes into the template. A query that is refused simply stays on its
+//! current endpoint; the reason is recorded in the `sparql_server` table's
+//! `note` column.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -27,26 +28,71 @@ use wikimisc::sparql_rewrite::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QleverMigration {
     pub endpoint_name: String,
+    /// The query to run on QLever: templates expanded, Blazegraph features
+    /// rewritten.
     pub query: String,
+    /// The new value of the template's `sparql=` parameter, or `None` to
+    /// keep the query as written: it already runs on QLever as it is, or it
+    /// uses templates and the endpoint rewrites it on the fly.
+    pub template_query: Option<String>,
 }
 
-/// Rewrites `query` for QLever, or explains why that is not safe.
+impl QleverMigration {
+    /// The migration of a list whose template has the query `stored` (with
+    /// `{{!}}` already turned into `|`), which is `expanded` once its
+    /// templates are expanded. `endpoint_rewrites` says whether the QLever
+    /// endpoint rewrites Blazegraph features on the fly, as the bot will then
+    /// send it the stored query on every run.
+    pub fn plan(
+        endpoint_name: &str,
+        stored: &str,
+        expanded: &str,
+        used_variables: &HashSet<String>,
+        endpoint_rewrites: bool,
+    ) -> Result<Self, String> {
+        if expanded.contains("{{") {
+            return Err("query uses template syntax that does not expand".to_string());
+        }
+        let query = translate(expanded, used_variables)?;
+        let template_query = if query == expanded {
+            // Runs as written; nothing to store.
+            None
+        } else if stored != expanded {
+            // A rewrite of the expanded query would freeze the templates'
+            // current output into the page.
+            if !endpoint_rewrites {
+                return Err("query uses template syntax and needs rewriting".to_string());
+            }
+            None
+        } else {
+            Some(for_template(&query)?)
+        };
+        Ok(Self {
+            endpoint_name: endpoint_name.to_string(),
+            query,
+            template_query,
+        })
+    }
+}
+
+/// `query` as the value of a template parameter: a pipe would end the
+/// parameter, so it is written as `{{!}}`, which the bot turns back into `|`
+/// when it reads the template. Any other `{{` or `}}` could open or close a
+/// template, so a query containing one is refused.
+fn for_template(query: &str) -> Result<String, String> {
+    if query.contains("{{") || query.contains("}}") {
+        return Err("rewritten query cannot be stored in a template".to_string());
+    }
+    Ok(query.replace('|', "{{!}}"))
+}
+
+/// Rewrites `query` (templates already expanded) for QLever, or explains why
+/// that is not safe.
 ///
 /// `used_variables` are the result variables the list reads (in any case);
 /// the label-service rewrite keeps the outputs among them and may discard
 /// the others.
 pub fn translate(query: &str, used_variables: &HashSet<String>) -> Result<String, String> {
-    // A template parameter cannot contain a literal pipe (it would split the
-    // parameter) or an unexpanded template call. The fixed query the bot runs
-    // has `{{!}}` already turned into `|`, so either means writing the query
-    // back verbatim is unsafe.
-    if query.contains("{{") {
-        return Err("query uses template syntax".to_string());
-    }
-    if query.contains('|') {
-        return Err("query contains a pipe".to_string());
-    }
-
     let query = match rewrite_named_subqueries(query) {
         NamedSubqueryRewrite::Rewritten(query) => Cow::Owned(query),
         NamedSubqueryRewrite::Unchanged => Cow::Borrowed(query),
@@ -72,11 +118,6 @@ pub fn translate(query: &str, used_variables: &HashSet<String>) -> Result<String
     }
     if PLAIN_DURATION.is_match(&query) {
         return Err("plain xsd:duration value".to_string());
-    }
-    // A rewrite can splice text, but none of them introduce a pipe; check the
-    // result rather than trusting that.
-    if query.contains('|') {
-        return Err("rewrite produced a pipe".to_string());
     }
 
     Ok(query.into_owned())
@@ -168,19 +209,94 @@ mod tests {
         assert!(rewritten.contains("wdt:P31"), "{rewritten}");
     }
 
+    const ENDPOINT: &str = "wdqs-v2";
+    const LABELLED: &str = "SELECT ?item ?itemLabel WHERE { ?item wdt:P31 wd:Q5 . SERVICE wikibase:label { bd:serviceParam wikibase:language \"en\" . } }";
+
+    fn plan(
+        stored: &str,
+        expanded: &str,
+        endpoint_rewrites: bool,
+    ) -> Result<QleverMigration, String> {
+        QleverMigration::plan(
+            ENDPOINT,
+            stored,
+            expanded,
+            &used(&["itemLabel"]),
+            endpoint_rewrites,
+        )
+    }
+
     #[test]
-    fn test_query_templates_are_refused() {
-        let query = "SELECT ?item { ?item wdt:P31 {{SomeTemplate}} }";
-        let error = translate(query, &used(&[])).unwrap_err();
+    fn test_plan_keeps_a_query_that_runs_as_written() {
+        let query = "SELECT ?item { ?item wdt:P31|wdt:P279 wd:Q5 }";
+        let migration = plan(query, query, false).unwrap();
+        assert_eq!(migration.endpoint_name, ENDPOINT);
+        assert_eq!(migration.query, query);
+        assert_eq!(migration.template_query, None);
+    }
+
+    #[test]
+    fn test_plan_stores_a_rewritten_query() {
+        let migration = plan(LABELLED, LABELLED, false).unwrap();
+        assert_ne!(migration.query, LABELLED);
+        assert_eq!(
+            migration.template_query.as_deref(),
+            Some(migration.query.as_str())
+        );
+    }
+
+    #[test]
+    fn test_plan_stores_pipes_as_template_syntax() {
+        let stored = LABELLED.replace("wdt:P31", "wdt:P31|wdt:P279");
+        let migration = plan(&stored, &stored, false).unwrap();
+        assert!(migration.query.contains("wdt:P31|wdt:P279"));
+        let template_query = migration.template_query.unwrap();
+        assert!(
+            template_query.contains("wdt:P31{{!}}wdt:P279"),
+            "{template_query}"
+        );
+        assert!(!template_query.contains('|'), "{template_query}");
+    }
+
+    #[test]
+    fn test_plan_keeps_templates_that_need_no_rewrite() {
+        let stored = "SELECT ?item { ?item wdt:P31 {{Class}} }";
+        let expanded = "SELECT ?item { ?item wdt:P31 wd:Q5 }";
+        let migration = plan(stored, expanded, false).unwrap();
+        assert_eq!(migration.query, expanded);
+        assert_eq!(migration.template_query, None);
+    }
+
+    #[test]
+    fn test_plan_leaves_rewriting_a_template_query_to_the_endpoint() {
+        let stored = LABELLED.replace("wd:Q5", "{{Class}}");
+        let migration = plan(&stored, LABELLED, true).unwrap();
+        assert_ne!(migration.query, LABELLED);
+        assert_eq!(migration.template_query, None);
+    }
+
+    #[test]
+    fn test_plan_refuses_a_template_query_the_endpoint_cannot_rewrite() {
+        let stored = LABELLED.replace("wd:Q5", "{{Class}}");
+        let error = plan(&stored, LABELLED, false).unwrap_err();
         assert!(error.contains("template"), "{error}");
     }
 
     #[test]
-    fn test_pipe_is_refused() {
-        // The fixed query has `{{!}}` already replaced by `|`.
-        let query = "SELECT ?item { ?item wdt:P31|wdt:P279 wd:Q5 }";
-        let error = translate(query, &used(&[])).unwrap_err();
-        assert!(error.contains("pipe"), "{error}");
+    fn test_plan_refuses_templates_that_do_not_expand() {
+        let stored = "SELECT ?item { ?item wdt:P31 {{Class}} }";
+        let error = plan(stored, stored, true).unwrap_err();
+        assert!(error.contains("template"), "{error}");
+    }
+
+    #[test]
+    fn test_braces_that_could_close_the_template_are_not_stored() {
+        assert_eq!(
+            for_template("SELECT ?x { ?x ?p ?o }"),
+            Ok("SELECT ?x { ?x ?p ?o }".to_string())
+        );
+        assert!(for_template("SELECT ?x { { ?x ?p ?o }}").is_err());
+        assert!(for_template("SELECT ?x {{ ?x ?p ?o } }").is_err());
     }
 
     #[test]

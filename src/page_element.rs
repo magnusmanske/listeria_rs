@@ -219,8 +219,8 @@ impl PageElement {
     }
 
     /// Writes a migration decided by [`ListeriaList::run_query`] into this
-    /// element's template: the rewritten query and the `sparql_endpoint=`
-    /// parameter. Only called after the list processed successfully, so a
+    /// element's template: the `sparql_endpoint=` parameter and, if the query
+    /// had to be rewritten, the rewritten query. Only called after the list processed successfully, so a
     /// failed page is never rewritten.
     fn apply_qlever_migration(&mut self) {
         let Some(migration) = self.list.migration().cloned() else {
@@ -228,7 +228,7 @@ impl PageElement {
         };
         match Template::with_sparql_and_endpoint(
             &self.template_start,
-            &migration.query,
+            migration.template_query.as_deref(),
             "sparql_endpoint",
             &migration.endpoint_name,
         ) {

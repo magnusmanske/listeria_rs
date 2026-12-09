@@ -252,7 +252,7 @@ impl SparqlResults {
         }
     }
 
-    async fn expand_sparql_templates(&self, sparql: &mut String) -> Result<()> {
+    pub async fn expand_sparql_templates(&self, sparql: &mut String) -> Result<()> {
         if !sparql.contains("{{") {
             // No template
             return Ok(());

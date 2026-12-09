@@ -83,8 +83,9 @@ impl Template {
     }
 
     /// Rewrites the full template invocation `text` so that its `sparql=`
-    /// parameter has `query` as its value and its `endpoint_key=` parameter is
-    /// `endpoint` (added if absent, replaced if present).
+    /// parameter has `query` as its value (unless `query` is `None`) and its
+    /// `endpoint_key=` parameter is `endpoint` (added if absent, replaced if
+    /// present).
     ///
     /// `text` must include the outer `{{`/`}}`. Everything outside the two
     /// parameters is preserved byte for byte, so a page edit does not
@@ -94,7 +95,7 @@ impl Template {
     /// clear which one the bot read).
     pub fn with_sparql_and_endpoint(
         text: &str,
-        query: &str,
+        query: Option<&str>,
         endpoint_key: &str,
         endpoint: &str,
     ) -> Option<String> {
@@ -120,11 +121,12 @@ impl Template {
 
         let sparql_index = sparql_indices[0];
         let endpoint_index = endpoint_indices.first().copied();
-        let mut new_body = String::with_capacity(body.len() + query.len() + endpoint.len() + 32);
+        let query_len = query.map_or(0, str::len);
+        let mut new_body = String::with_capacity(body.len() + query_len + endpoint.len() + 32);
         for (index, (start, end)) in parts.iter().enumerate() {
             let part = body.get(*start..*end)?;
             let value = if index == sparql_index {
-                Some(query)
+                query
             } else if Some(index) == endpoint_index {
                 Some(endpoint)
             } else {
@@ -377,7 +379,8 @@ mod tests {
         let text = "{{Wikidata list\n|sparql=SELECT ?item { ?item wdt:P31 wd:Q5 }\n|columns=label:name\n}}";
         let query = "SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }";
         let result =
-            Template::with_sparql_and_endpoint(text, query, "sparql_endpoint", "wdqs-v2").unwrap();
+            Template::with_sparql_and_endpoint(text, Some(query), "sparql_endpoint", "wdqs-v2")
+                .unwrap();
         assert_eq!(
             result,
             "{{Wikidata list\n|sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }\n|columns=label:name\n|sparql_endpoint=wdqs-v2\n}}"
@@ -385,10 +388,22 @@ mod tests {
     }
 
     #[test]
+    fn test_migration_can_keep_the_query() {
+        let text = "{{Wikidata list\n|sparql=SELECT ?item { ?item wdt:P31{{!}}wdt:P279 wd:Q5 }\n|columns=item\n}}";
+        let result =
+            Template::with_sparql_and_endpoint(text, None, "sparql_endpoint", "wdqs-v2").unwrap();
+        assert_eq!(
+            result,
+            "{{Wikidata list\n|sparql=SELECT ?item { ?item wdt:P31{{!}}wdt:P279 wd:Q5 }\n|columns=item\n|sparql_endpoint=wdqs-v2\n}}"
+        );
+    }
+
+    #[test]
     fn test_migration_replaces_existing_endpoint() {
         let text = "{{Wikidata list|sparql=OLD|sparql_endpoint=|columns=item}}";
         let result =
-            Template::with_sparql_and_endpoint(text, "NEW", "sparql_endpoint", "qlever").unwrap();
+            Template::with_sparql_and_endpoint(text, Some("NEW"), "sparql_endpoint", "qlever")
+                .unwrap();
         assert_eq!(
             result,
             "{{Wikidata list|sparql=NEW|sparql_endpoint=qlever|columns=item}}"
@@ -399,7 +414,8 @@ mod tests {
     fn test_migration_preserves_single_line_layout() {
         let text = "{{Wikidata list|sparql=OLD|columns=item}}";
         let result =
-            Template::with_sparql_and_endpoint(text, "NEW", "sparql_endpoint", "qlever").unwrap();
+            Template::with_sparql_and_endpoint(text, Some("NEW"), "sparql_endpoint", "qlever")
+                .unwrap();
         assert_eq!(
             result,
             "{{Wikidata list|sparql=NEW|columns=item|sparql_endpoint=qlever}}"
@@ -410,7 +426,8 @@ mod tests {
     fn test_migration_is_case_insensitive_about_the_query_parameter() {
         let text = "{{Wikidata list|SPARQL=OLD|columns=item}}";
         let result =
-            Template::with_sparql_and_endpoint(text, "NEW", "sparql_endpoint", "qlever").unwrap();
+            Template::with_sparql_and_endpoint(text, Some("NEW"), "sparql_endpoint", "qlever")
+                .unwrap();
         assert!(result.contains("|SPARQL=NEW|"));
         assert!(result.ends_with("|sparql_endpoint=qlever}}"));
     }
@@ -419,7 +436,8 @@ mod tests {
     fn test_migration_keeps_nested_and_quoted_pipes() {
         let text = "{{Wikidata list|sparql=OLD|row_template={{T|a|b}}|header=\"x|y\"}}";
         let result =
-            Template::with_sparql_and_endpoint(text, "NEW", "sparql_endpoint", "qlever").unwrap();
+            Template::with_sparql_and_endpoint(text, Some("NEW"), "sparql_endpoint", "qlever")
+                .unwrap();
         assert_eq!(
             result,
             "{{Wikidata list|sparql=NEW|row_template={{T|a|b}}|header=\"x|y\"|sparql_endpoint=qlever}}"
@@ -430,17 +448,28 @@ mod tests {
     fn test_migration_requires_exactly_one_sparql_parameter() {
         let no_sparql = "{{Wikidata list|columns=item}}";
         assert!(
-            Template::with_sparql_and_endpoint(no_sparql, "NEW", "sparql_endpoint", "q").is_none()
+            Template::with_sparql_and_endpoint(no_sparql, Some("NEW"), "sparql_endpoint", "q")
+                .is_none()
         );
         let duplicate_sparql = "{{Wikidata list|sparql=A|sparql=B|columns=item}}";
         assert!(
-            Template::with_sparql_and_endpoint(duplicate_sparql, "NEW", "sparql_endpoint", "q")
-                .is_none()
+            Template::with_sparql_and_endpoint(
+                duplicate_sparql,
+                Some("NEW"),
+                "sparql_endpoint",
+                "q"
+            )
+            .is_none()
         );
         let duplicate_endpoint = "{{Wikidata list|sparql=A|sparql_endpoint=a|sparql_endpoint=b}}";
         assert!(
-            Template::with_sparql_and_endpoint(duplicate_endpoint, "NEW", "sparql_endpoint", "q")
-                .is_none()
+            Template::with_sparql_and_endpoint(
+                duplicate_endpoint,
+                Some("NEW"),
+                "sparql_endpoint",
+                "q"
+            )
+            .is_none()
         );
     }
 
@@ -449,7 +478,7 @@ mod tests {
         assert!(
             Template::with_sparql_and_endpoint(
                 "Wikidata list|sparql=A",
-                "NEW",
+                Some("NEW"),
                 "sparql_endpoint",
                 "q"
             )
@@ -461,7 +490,7 @@ mod tests {
     fn test_migration_result_parses_back_to_the_new_values() {
         let text = "{{Wikidata list\n|sparql=OLD\n|columns=item\n}}";
         let result =
-            Template::with_sparql_and_endpoint(text, "NEW ?x", "sparql_endpoint", "qlever")
+            Template::with_sparql_and_endpoint(text, Some("NEW ?x"), "sparql_endpoint", "qlever")
                 .unwrap();
         let body = result
             .strip_prefix("{{")
