@@ -15,9 +15,7 @@ use wikimisc::{
     sparql_endpoint::SparqlEndpoint,
     sparql_results::SparqlApiResult,
     sparql_retry::{Retry, RetryPolicy},
-    sparql_rewrite::{
-        LabelServiceRewrite, NamedSubqueryRewrite, rewrite_label_service, rewrite_named_subqueries,
-    },
+    sparql_rewrite::{QleverRewrite, rewrite_for_qlever},
     sparql_table_vec::SparqlTableVec,
 };
 
@@ -177,30 +175,17 @@ impl SparqlResults {
         {
             return Cow::Borrowed(sparql);
         }
-        // Named subqueries first: the label service rewrite does not look into them.
-        let sparql = match rewrite_named_subqueries(sparql) {
-            NamedSubqueryRewrite::Rewritten(query) => Cow::Owned(query),
-            NamedSubqueryRewrite::Unchanged => Cow::Borrowed(sparql),
-            NamedSubqueryRewrite::Unsupported(reason) => {
-                tracing::info!(
-                    endpoint = endpoint_url,
-                    %reason,
-                    "named subqueries not rewritten; sending the query unchanged"
-                );
-                return Cow::Borrowed(sparql);
-            }
-        };
         let is_used = |variable: &str| self.used_variables.contains(&variable.to_uppercase());
-        match rewrite_label_service(&sparql, is_used) {
-            LabelServiceRewrite::Rewritten(query) => Cow::Owned(query),
-            LabelServiceRewrite::Unchanged => sparql,
-            LabelServiceRewrite::Unsupported(reason) => {
+        match rewrite_for_qlever(sparql, is_used) {
+            QleverRewrite::Rewritten(query) => Cow::Owned(query),
+            QleverRewrite::Unchanged => Cow::Borrowed(sparql),
+            QleverRewrite::Unsupported(reason) => {
                 tracing::info!(
                     endpoint = endpoint_url,
                     %reason,
-                    "label service not rewritten; sending the query with it as written"
+                    "query not rewritten; sending it unchanged"
                 );
-                sparql
+                Cow::Borrowed(sparql)
             }
         }
     }

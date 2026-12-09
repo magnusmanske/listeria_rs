@@ -14,14 +14,11 @@
 //! current endpoint; the reason is recorded in the `sparql_server` table's
 //! `note` column.
 
-use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use wikimisc::sparql_rewrite::{
-    LabelServiceRewrite, NamedSubqueryRewrite, rewrite_label_service, rewrite_named_subqueries,
-};
+use wikimisc::sparql_rewrite::{QleverRewrite, rewrite_for_qlever};
 
 /// A query that is safe to send to the configured QLever endpoint, plus the
 /// name to write into the template's `sparql_endpoint=` parameter.
@@ -93,34 +90,24 @@ fn for_template(query: &str) -> Result<String, String> {
 /// the label-service rewrite keeps the outputs among them and may discard
 /// the others.
 pub fn translate(query: &str, used_variables: &HashSet<String>) -> Result<String, String> {
-    let query = match rewrite_named_subqueries(query) {
-        NamedSubqueryRewrite::Rewritten(query) => Cow::Owned(query),
-        NamedSubqueryRewrite::Unchanged => Cow::Borrowed(query),
-        NamedSubqueryRewrite::Unsupported(reason) => {
-            return Err(format!("cannot rewrite named subqueries: {reason}"));
-        }
-    };
-
     let is_used = |variable: &str| used_variables.contains(&variable.to_uppercase());
-    let query = match rewrite_label_service(&query, is_used) {
-        LabelServiceRewrite::Rewritten(query) => Cow::Owned(query),
-        LabelServiceRewrite::Unchanged => query,
-        LabelServiceRewrite::Unsupported(reason) => {
-            return Err(format!("cannot rewrite label service: {reason}"));
-        }
+    let query = match rewrite_for_qlever(query, is_used) {
+        QleverRewrite::Rewritten(query) => query,
+        QleverRewrite::Unchanged => query.to_string(),
+        QleverRewrite::Unsupported(reason) => return Err(reason.to_string()),
     };
 
     if let Some(feature) = unsupported_feature(&query) {
         return Err(format!("QLever cannot run {feature}"));
     }
-    if DATE_ONLY_AS_DATETIME.is_match(&query) {
-        return Err("date-only literal cast to xsd:dateTime".to_string());
+    if let Some(literal) = malformed_date_time(&query) {
+        return Err(format!("malformed xsd:dateTime literal {literal}"));
     }
     if PLAIN_DURATION.is_match(&query) {
         return Err("plain xsd:duration value".to_string());
     }
 
-    Ok(query.into_owned())
+    Ok(query)
 }
 
 /// Blazegraph-only features that QLever rejects and that the two rewriters do
@@ -138,11 +125,6 @@ fn unsupported_feature(query: &str) -> Option<&'static str> {
         ),
         ("wikibase:box", "the geospatial `box` service"),
         ("wikiba.se/ontology#box", "the geospatial `box` service"),
-        ("geof:distance", "the geospatial `distance` function"),
-        (
-            "opengis.net/def/geosparql/function/distance",
-            "the geospatial `distance` function",
-        ),
         ("bd:slice", "`bd:slice`"),
         ("bigdata.com/rdf#slice", "`bd:slice`"),
         ("bd:sample", "`bd:sample`"),
@@ -151,8 +133,8 @@ fn unsupported_feature(query: &str) -> Option<&'static str> {
         ("wikiba.se/ontology#decodeuri", "`wikibase:decodeURI()`"),
         ("wikibase:issomevalue", "`wikibase:isSomeValue()`"),
         ("wikiba.se/ontology#issomevalue", "`wikibase:isSomeValue()`"),
-        ("wikibase:gas", "the GAS service"),
-        ("wikiba.se/ontology#gas", "the GAS service"),
+        ("gas:service", "the GAS service"),
+        ("bigdata.com/rdf/gas#", "the GAS service"),
     ];
     let query = query.to_ascii_lowercase();
     FEATURES
@@ -160,14 +142,32 @@ fn unsupported_feature(query: &str) -> Option<&'static str> {
         .find_map(|(needle, name)| query.contains(needle).then_some(*name))
 }
 
-/// A date-only literal cast to `xsd:dateTime`; Blazegraph accepts it, QLever's
-/// strict parser does not.
-static DATE_ONLY_AS_DATETIME: LazyLock<Regex> = LazyLock::new(|| {
+/// An `xsd:dateTime` literal, with its value.
+static DATE_TIME_LITERAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#""\d{4}-\d{1,2}-\d{1,2}"\s*\^\^\s*(?:xsd:dateTime|<http://www\.w3\.org/2001/XMLSchema#dateTime>)"#,
+        r#""([^"]*)"\s*\^\^\s*(?:xsd:dateTime|<http://www\.w3\.org/2001/XMLSchema#dateTime>)"#,
     )
     .unwrap()
 });
+
+/// A well-formed `xsd:dateTime` value.
+static DATE_TIME_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^-?\d{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$",
+    )
+    .unwrap()
+});
+
+/// The first `xsd:dateTime` literal in `query` that QLever cannot read.
+/// Blazegraph accepts the likes of `"2016-00-00"` or `"+1964-00-00T00:00:00Z"`;
+/// QLever silently never matches them, so a list would lose rows.
+fn malformed_date_time(query: &str) -> Option<&str> {
+    DATE_TIME_LITERAL
+        .captures_iter(query)
+        .filter_map(|captures| captures.get(1))
+        .map(|value| value.as_str())
+        .find(|value| !DATE_TIME_VALUE.is_match(value))
+}
 
 /// A plain `xsd:duration`; QLever needs `dayTimeDuration` or
 /// `yearMonthDuration` for date arithmetic.
@@ -311,7 +311,6 @@ mod tests {
         for feature in [
             "SERVICE wikibase:around { ?item wdt:P625 ?loc . }",
             "SERVICE wikibase:box { ?item wdt:P625 ?loc . }",
-            "BIND(geof:distance(?a, ?b) AS ?d)",
         ] {
             let query = format!("SELECT ?item WHERE {{ {feature} }}");
             assert!(translate(&query, &used(&[])).is_err(), "{query}");
@@ -327,18 +326,56 @@ mod tests {
     }
 
     #[test]
-    fn test_decode_uri_and_is_some_value_are_refused() {
-        for function in ["wikibase:decodeURI(?url)", "wikibase:isSomeValue(?value)"] {
+    fn test_around_service_is_rewritten() {
+        let query = "SELECT ?item WHERE { wd:Q1 wdt:P625 ?c . SERVICE wikibase:around { ?item wdt:P625 ?loc . bd:serviceParam wikibase:center ?c . bd:serviceParam wikibase:radius \"5\" . } }";
+        let rewritten = translate(query, &used(&[])).unwrap();
+        assert!(!rewritten.contains("wikibase:around"), "{rewritten}");
+        assert!(
+            rewritten.contains("distance>(?c, ?loc) <= 5"),
+            "{rewritten}"
+        );
+    }
+
+    #[test]
+    fn test_gas_service_is_refused() {
+        let query = "PREFIX gas: <http://www.bigdata.com/rdf/gas#> SELECT ?item WHERE { SERVICE gas:service { gas:program gas:gasClass \"com.bigdata.rdf.graph.analytics.SSSP\" . } }";
+        let error = translate(query, &used(&[])).unwrap_err();
+        assert!(error.contains("GAS"), "{error}");
+    }
+
+    #[test]
+    fn test_decode_uri_and_complex_is_some_value_are_refused() {
+        for function in [
+            "wikibase:decodeURI(?url)",
+            "wikibase:isSomeValue(STR(?value))",
+        ] {
             let query = format!("SELECT ?item WHERE {{ BIND({function} AS ?x) }}");
             assert!(translate(&query, &used(&[])).is_err(), "{query}");
         }
     }
 
     #[test]
-    fn test_date_only_cast_to_datetime_is_refused() {
+    fn test_date_only_datetime_is_completed() {
         let query = r#"SELECT ?item WHERE { BIND("2001-08-25"^^xsd:dateTime AS ?x) }"#;
-        let error = translate(query, &used(&[])).unwrap_err();
-        assert!(error.contains("dateTime"), "{error}");
+        let rewritten = translate(query, &used(&[])).unwrap();
+        assert!(
+            rewritten.contains(r#""2001-08-25T00:00:00Z"^^xsd:dateTime"#),
+            "{rewritten}"
+        );
+    }
+
+    #[test]
+    fn test_malformed_datetime_is_refused() {
+        for value in [
+            "2016-00-00T00:00:00Z",
+            "+1964-00-00T00:00:00Z",
+            "2016-12-32",
+            "200-01-01T00:00:00",
+        ] {
+            let query = format!(r#"SELECT ?item WHERE {{ FILTER(?d < "{value}"^^xsd:dateTime) }}"#);
+            let error = translate(&query, &used(&[])).unwrap_err();
+            assert!(error.contains("dateTime"), "{error}");
+        }
     }
 
     #[test]
@@ -348,8 +385,18 @@ mod tests {
     }
 
     #[test]
-    fn test_plain_duration_is_refused() {
+    fn test_day_duration_is_retyped() {
         let query = r#"SELECT ?item WHERE { BIND("P60D"^^xsd:duration AS ?x) }"#;
+        let rewritten = translate(query, &used(&[])).unwrap();
+        assert!(
+            rewritten.contains(r#""P60D"^^xsd:dayTimeDuration"#),
+            "{rewritten}"
+        );
+    }
+
+    #[test]
+    fn test_plain_duration_is_refused() {
+        let query = r#"SELECT ?item WHERE { BIND("P2M"^^xsd:duration AS ?x) }"#;
         let error = translate(query, &used(&[])).unwrap_err();
         assert!(error.contains("duration"), "{error}");
     }
