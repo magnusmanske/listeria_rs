@@ -1,5 +1,8 @@
 //! CLI entry point for the Listeria bot.
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use listeria::{configuration::Configuration, main_commands::MainCommands, telemetry};
