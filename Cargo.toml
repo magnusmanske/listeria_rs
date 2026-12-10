@@ -11,7 +11,7 @@ regex = "^1"
 chrono = "0.4"
 dashmap = "6"
 era_date = "0.1"
-rand = "0.9"
+rand = "0.10"
 serde = { version = "^1", features = ["derive"] }
 serde_json = "^1"
 percent-encoding = "2"
@@ -38,7 +38,7 @@ futures = "0.3"
 blake3 = "1"
 tempfile = "3"
 anyhow = "^1"
-thiserror = "^1"
+thiserror = "^2"
 reqwest = { version = "0.13", features = ["gzip", "deflate", "brotli"] }
 log = "0.4"
 clap = { version = "4", features = ["derive"] }
@@ -49,17 +49,17 @@ axum = { version = "0.8", features = [
 	"json",
 	"macros",
 ] }
-tower-http = { version = "0.6", features = ["full"] }
+tower-http = { version = "0.7", features = ["full"] }
 tracing = "0.1"
 # OAuth 1.0a signatures and the website's signed login cookie
-base64 = "0.22"
+base64 = "0.23"
 
 [dev-dependencies]
 # `test-util` for tests on a paused clock
 tokio = { version = "^1", features = ["test-util"] }
 wiremock = "0.6"
 http = "1"
-criterion = { version = "0.5", features = ["html_reports"] }
+criterion = { version = "0.8", features = ["html_reports"] }
 tower = { version = "0.5", features = ["util"] }
 
 [[bench]]
