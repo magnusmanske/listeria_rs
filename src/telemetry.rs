@@ -96,6 +96,13 @@ pub fn record_circuit_breaker_trip(kind: &'static str) {
     counter!("listeria_circuit_breaker_trips_total", "kind" => kind).increment(1);
 }
 
+/// Sets `listeria_sparql_concurrency_limit{endpoint}`, how many queries may
+/// currently run at once on a SPARQL endpoint.
+pub fn set_sparql_concurrency_limit(endpoint: &str, limit: usize) {
+    gauge!("listeria_sparql_concurrency_limit", "endpoint" => endpoint.to_string())
+        .set(limit as f64);
+}
+
 /// Sets `listeria_max_threads`, the number of pages processed in parallel at most.
 pub fn set_max_threads(max_threads: usize) {
     gauge!("listeria_max_threads").set(max_threads as f64);

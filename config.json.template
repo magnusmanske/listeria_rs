@@ -37,12 +37,14 @@
         "wdqs-v2": {
             "url": "https://query-next.wikidata.org/sparql",
             "user_agent": "ListeriaBot/v2pilot (<XXX>)",
-            "rewrite_blazegraph": true
+            "rewrite_blazegraph": true,
+            "max_concurrent": 10
         },
         "wdqs-v2-scholarly": {
             "url": "https://query-scholarly-next.wikidata.org/sparql",
             "user_agent": "ListeriaBot/v2pilot (<XXX>)",
-            "rewrite_blazegraph": true
+            "rewrite_blazegraph": true,
+            "max_concurrent": 10
         }
     },
     "qlever_endpoint": "wdqs-v2",

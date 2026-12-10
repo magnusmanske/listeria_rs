@@ -1,5 +1,6 @@
 //! SPARQL query execution with retry logic and rate limiting.
 
+use crate::adaptive_limiter::Outcome;
 use crate::listeria_error::ListeriaError;
 use crate::page_params::PageParams;
 use crate::telemetry;
@@ -109,9 +110,10 @@ impl SparqlResults {
         let endpoint = self.resolve_endpoint()?;
         let config = self.page_params.config();
         // Acquire the per-endpoint permit so a slow endpoint can't starve
-        // concurrent calls to a healthy one.
-        let semaphore = config.sparql_semaphore_for(endpoint.url());
-        let _permit = semaphore.acquire().await?;
+        // concurrent calls to a healthy one. How the query goes adjusts how
+        // many may run at once.
+        let limiter = config.sparql_limiter_for(endpoint.url());
+        let mut permit = limiter.acquire().await;
 
         let circuit_breaker = config.sparql_circuit_breaker(endpoint.url());
         if circuit_breaker.is_open() {
@@ -141,9 +143,16 @@ impl SparqlResults {
             .with_retry_policy(
                 RetryPolicy::new(SPARQL_MAX_ATTEMPTS - 1)
                     .with_initial_backoff(Duration::from_millis(SPARQL_INITIAL_BACKOFF_MS))
-                    .on_retry(log_retry),
+                    .on_retry(move |retry| {
+                        // A retried attempt failed for a transient reason:
+                        // the endpoint is under strain.
+                        limiter.record_overload();
+                        log_retry(retry);
+                    }),
             );
         let result = client.query(&sparql).await;
+        permit.record(Self::load_outcome(&result));
+        drop(permit);
 
         match result {
             Ok(result) => {
@@ -187,6 +196,22 @@ impl SparqlResults {
                 );
                 Cow::Borrowed(sparql)
             }
+        }
+    }
+
+    /// What a query's result says about the endpoint's load: throttling,
+    /// server errors, timeouts, failed connections and error pages from a
+    /// proxy mean it is under strain; a query the endpoint rejects or whose
+    /// result is too large says nothing either way.
+    const fn load_outcome<T>(result: &std::result::Result<T, SparqlError>) -> Outcome {
+        match result {
+            Ok(_) => Outcome::Success,
+            Err(error) if Self::is_query_error(error) => Outcome::Neutral,
+            Err(SparqlError::Endpoint { status, .. }) if *status < 500 && *status != 429 => {
+                Outcome::Neutral
+            }
+            Err(SparqlError::Io(_)) => Outcome::Neutral,
+            Err(_) => Outcome::Overload,
         }
     }
 
@@ -807,6 +832,11 @@ mod tests {
         }
         let url = mock_endpoint(&server).url().to_string();
         assert!(!page_params.config().sparql_circuit_breaker(&url).is_open());
+        // A malformed query says nothing about the endpoint's load.
+        assert_eq!(
+            page_params.config().sparql_limiter_for(&url).limit(),
+            page_params.config().max_sparql_simultaneous() as usize
+        );
     }
 
     #[tokio::test]
@@ -848,9 +878,15 @@ mod tests {
         )
         .await;
         let page_params = page_params_with(cached_config_clone().await).await;
-        let mut sparql_results =
-            SparqlResults::new(page_params, "wikidata").with_endpoint(mock_endpoint(&server));
+        let mut sparql_results = SparqlResults::new(page_params.clone(), "wikidata")
+            .with_endpoint(mock_endpoint(&server));
 
         assert!(sparql_results.run_query(QUERY.to_string()).await.is_err());
+        // An endpoint under strain gets fewer queries at once.
+        let config = page_params.config();
+        let limiter = config.sparql_limiter_for(mock_endpoint(&server).url());
+        assert!(
+            limiter.limit() < config.max_sparql_simultaneous() as usize || limiter.limit() == 1
+        );
     }
 }

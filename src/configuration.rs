@@ -3,6 +3,7 @@
 //! Handles loading and parsing configuration from JSON files, including API endpoints,
 //! template mappings, database settings, and operational parameters.
 
+use crate::adaptive_limiter::AdaptiveLimiter;
 use crate::circuit_breaker::CircuitBreaker;
 use crate::database_pool::DatabasePool;
 use crate::telemetry;
@@ -15,7 +16,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 use std::{fs::File, io::BufReader, path::Path};
-use tokio::sync::Semaphore;
 use wikimisc::mediawiki::api::Api;
 use wikimisc::sparql_endpoint::{
     QLEVER_WIKIDATA_URL, SparqlEndpoint, WDQS_SCHOLARLY_URL, WDQS_URL, WIKIDATA_MAIN_URL,
@@ -146,6 +146,9 @@ struct SparqlEndpointSettings {
     /// Rewrite Blazegraph-only query features (WDQS v1) into standard SPARQL
     /// before sending a query there.
     rewrite_blazegraph: bool,
+    /// How many queries may run at once at most, as the endpoint copes;
+    /// `None` keeps it at `max_sparql_simultaneous`.
+    max_concurrent: Option<usize>,
 }
 
 #[derive(Debug, Clone)]
@@ -234,11 +237,12 @@ pub struct Configuration {
     /// HTTP clients for SPARQL requests, one per user agent, built on first
     /// use. Shared across all `Configuration` clones.
     sparql_http_clients: Arc<DashMap<String, reqwest::Client>>,
-    /// Per-endpoint SPARQL semaphores. Each endpoint URL gets its own semaphore
-    /// of `max_sparql_simultaneous` permits, so a slow Commons-Query-Service
-    /// can't starve calls to the Wikidata-Query-Service of permits.
-    /// Shared across all `Configuration` clones via the same `Arc`.
-    sparql_semaphores: Arc<DashMap<String, Arc<Semaphore>>>,
+    /// Per-endpoint SPARQL concurrency limits; see
+    /// [`Configuration::sparql_limiter_for`]. Each endpoint URL gets its own,
+    /// so a slow Commons-Query-Service can't starve calls to the
+    /// Wikidata-Query-Service. Shared across all `Configuration` clones via
+    /// the same `Arc`.
+    sparql_limiters: Arc<DashMap<String, Arc<AdaptiveLimiter>>>,
     /// Per-endpoint circuit breakers. Shared across all `Configuration` clones
     /// so that failures recorded by one clone are visible to all others.
     sparql_circuit_breakers: Arc<DashMap<String, Arc<CircuitBreaker>>>,
@@ -319,7 +323,7 @@ impl Default for Configuration {
             qlever_endpoint: None,
             sparql_endpoint_settings: HashMap::new(),
             sparql_http_clients: Arc::new(DashMap::new()),
-            sparql_semaphores: Arc::new(DashMap::new()),
+            sparql_limiters: Arc::new(DashMap::new()),
             sparql_circuit_breakers: Arc::new(DashMap::new()),
             mw_api_circuit_breakers: Arc::new(DashMap::new()),
             wiki_name_aliases: HashMap::new(),
@@ -643,14 +647,25 @@ impl Configuration {
         self.max_concurrent_entry_queries
     }
 
-    /// Returns the semaphore that gates concurrent SPARQL requests for the
-    /// given endpoint URL, creating one on first access with
-    /// `max_sparql_simultaneous` permits. Per-endpoint isolation means a slow
-    /// endpoint cannot starve calls to a healthy one.
-    pub fn sparql_semaphore_for(&self, endpoint: &str) -> Arc<Semaphore> {
-        self.sparql_semaphores
+    /// Returns the limit on concurrent SPARQL requests to the given endpoint
+    /// URL, creating it on first access. It starts at
+    /// `max_sparql_simultaneous` and adapts to how the endpoint copes, up to
+    /// the endpoint's `max_concurrent` (by default `max_sparql_simultaneous`)
+    /// and down to one. Per-endpoint isolation means a slow endpoint cannot
+    /// starve calls to a healthy one.
+    pub fn sparql_limiter_for(&self, endpoint: &str) -> Arc<AdaptiveLimiter> {
+        self.sparql_limiters
             .entry(endpoint.to_owned())
-            .or_insert_with(|| Arc::new(Semaphore::new(self.max_sparql_simultaneous as usize)))
+            .or_insert_with(|| {
+                let initial = self.max_sparql_simultaneous as usize;
+                let max = self
+                    .sparql_endpoint_settings
+                    .get(endpoint)
+                    .and_then(|s| s.max_concurrent)
+                    .unwrap_or(initial);
+                let name = self.sparql_endpoint_label(endpoint);
+                Arc::new(AdaptiveLimiter::new(&name, initial, 1, max))
+            })
             .clone()
     }
 
@@ -1069,7 +1084,8 @@ impl Configuration {
     ///     "wdqs-v2": {
     ///         "url": "https://query-next.wikidata.org/sparql",
     ///         "user_agent": "ListeriaBot/v2pilot (<mail@example.org>)",
-    ///         "rewrite_blazegraph": true
+    ///         "rewrite_blazegraph": true,
+    ///         "max_concurrent": 10
     ///     }
     /// },
     /// "default_sparql_endpoints": { "wikidata": "qlever" },
@@ -1081,7 +1097,9 @@ impl Configuration {
     /// declares itself is never added again. `user_agent` replaces the bot's
     /// own for requests to that URL; `rewrite_blazegraph` rewrites queries
     /// written for Blazegraph (WDQS v1) into standard SPARQL before sending
-    /// them there. Without these keys every query goes to the endpoint the
+    /// them there. `max_concurrent` lets the number of queries running there
+    /// at once grow up to it while the endpoint copes (see
+    /// [`Self::sparql_limiter_for`]). Without these keys every query goes to the endpoint the
     /// wikibase advertises, unchanged, as before.
     fn new_from_json_sparql_endpoints(&mut self, j: &Value) -> Result<()> {
         if let Some(o) = j["sparql_endpoints"].as_object() {
@@ -1090,6 +1108,7 @@ impl Configuration {
                 let settings = SparqlEndpointSettings {
                     user_agent: v["user_agent"].as_str().map(str::to_string),
                     rewrite_blazegraph: v["rewrite_blazegraph"].as_bool().unwrap_or_default(),
+                    max_concurrent: Self::parse_max_concurrent(name, v)?,
                 };
                 self.set_sparql_endpoint_settings(name, endpoint.url(), settings)?;
                 self.sparql_endpoints.insert(name.to_lowercase(), endpoint);
@@ -1122,6 +1141,19 @@ impl Configuration {
         Ok(())
     }
 
+    /// The optional `max_concurrent` of the `sparql_endpoints` entry `name`.
+    fn parse_max_concurrent(name: &str, j: &Value) -> Result<Option<usize>> {
+        if j["max_concurrent"].is_null() {
+            return Ok(None);
+        }
+        match j["max_concurrent"].as_u64() {
+            Some(n) if n > 0 => Ok(Some(n as usize)),
+            _ => Err(anyhow!(
+                "sparql_endpoints.{name}.max_concurrent must be a positive integer"
+            )),
+        }
+    }
+
     /// Records `settings` for `url`. Settings belong to the URL, so two
     /// endpoints sharing a URL cannot ask for different ones.
     fn set_sparql_endpoint_settings(
@@ -1132,7 +1164,7 @@ impl Configuration {
     ) -> Result<()> {
         match self.sparql_endpoint_settings.get(url) {
             Some(existing) if *existing != settings => Err(anyhow!(
-                "sparql_endpoints.{name}: another endpoint with url {url} sets different user_agent/rewrite_blazegraph"
+                "sparql_endpoints.{name}: another endpoint with url {url} sets different user_agent/rewrite_blazegraph/max_concurrent"
             )),
             _ => {
                 self.sparql_endpoint_settings
@@ -2239,36 +2271,60 @@ mod tests {
     }
 
     #[test]
-    fn test_sparql_semaphore_for_returns_same_handle_per_endpoint() {
-        // Two callers asking for the semaphore for the same endpoint must
-        // get handles to the same underlying Semaphore — otherwise the
-        // concurrency cap would be per-caller, not per-endpoint.
+    fn test_sparql_limiter_for_returns_same_handle_per_endpoint() {
+        // Two callers asking for the limiter for the same endpoint must get
+        // the same one — otherwise the cap would be per-caller, not
+        // per-endpoint.
         let config = Configuration {
             max_sparql_simultaneous: 5,
             ..Default::default()
         };
-        let s1 = config.sparql_semaphore_for("https://example.org/sparql");
-        let s2 = config.sparql_semaphore_for("https://example.org/sparql");
-        assert!(
-            Arc::ptr_eq(&s1, &s2),
-            "same endpoint must return the same Semaphore Arc"
-        );
+        let l1 = config.sparql_limiter_for("https://example.org/sparql");
+        let l2 = config.sparql_limiter_for("https://example.org/sparql");
+        assert!(Arc::ptr_eq(&l1, &l2));
+        assert_eq!(l1.limit(), 5);
     }
 
     #[test]
-    fn test_sparql_semaphore_for_isolates_distinct_endpoints() {
-        // Distinct endpoints must get distinct Semaphores so a slow one
-        // can't starve a healthy one.
+    fn test_sparql_limiter_for_isolates_distinct_endpoints() {
+        // Distinct endpoints must get distinct limiters so a slow one can't
+        // starve a healthy one.
         let config = Configuration {
             max_sparql_simultaneous: 5,
             ..Default::default()
         };
-        let s1 = config.sparql_semaphore_for("https://wcqs.example.org/sparql");
-        let s2 = config.sparql_semaphore_for("https://wdqs.example.org/sparql");
-        assert!(
-            !Arc::ptr_eq(&s1, &s2),
-            "distinct endpoints must have isolated Semaphores"
+        let l1 = config.sparql_limiter_for("https://wcqs.example.org/sparql");
+        let l2 = config.sparql_limiter_for("https://wdqs.example.org/sparql");
+        assert!(!Arc::ptr_eq(&l1, &l2));
+    }
+
+    #[test]
+    fn test_max_concurrent_is_read_and_checked() {
+        let mut config = Configuration::default();
+        let j = serde_json::json!({"sparql_endpoints": {"v2": {
+            "url": "https://v2.example/sparql",
+            "max_concurrent": 12
+        }}});
+        config.new_from_json_sparql_endpoints(&j).unwrap();
+        assert_eq!(
+            config.sparql_endpoint_settings["https://v2.example/sparql"].max_concurrent,
+            Some(12)
         );
+        for bad in [
+            serde_json::json!(0),
+            serde_json::json!(-1),
+            serde_json::json!("8"),
+        ] {
+            let bad_config = serde_json::json!({"sparql_endpoints": {"v2": {
+                "url": "https://v2.example/sparql",
+                "max_concurrent": bad
+            }}});
+            assert!(
+                Configuration::default()
+                    .new_from_json_sparql_endpoints(&bad_config)
+                    .is_err()
+            );
+        }
     }
 
     #[test]
