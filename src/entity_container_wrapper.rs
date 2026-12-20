@@ -100,8 +100,11 @@ pub struct EntityContainerWrapper {
     /// Caps the number of outer `LOAD_CHUNK_SIZE` batches that may be in flight
     /// concurrently against the upstream entity API. Configured from
     /// `Configuration::max_concurrent_entry_queries` (default 5). A value of 1
-    /// preserves the historical sequential behaviour.
-    max_concurrent_entry_queries: usize,
+    /// preserves the historical sequential behaviour. `new` creates a private
+    /// semaphore from it (one list, tests); production shares
+    /// `Configuration::entity_load_semaphore` across all pages so the cap is
+    /// process-wide.
+    semaphore: Arc<Semaphore>,
     /// Optional circuit breaker for the upstream entity API. When `None` the
     /// wrapper behaves exactly as before (useful in tests). In production the
     /// caller wires this from `Configuration::mw_api_circuit_breaker(MW_API_ENTITIES_KEY)`
@@ -142,9 +145,10 @@ impl EntityContainerWrapper {
     /// sequential pre-2026-05 behaviour; the value is clamped to a minimum of
     /// `1` to prevent the semaphore from deadlocking on a misconfigured `0`.
     pub async fn new(max_concurrent_entry_queries: usize) -> Result<Self> {
+        let max_concurrent_entry_queries = max_concurrent_entry_queries.max(1);
         let ret = Self {
             entities: Arc::new(DashMap::new()),
-            max_concurrent_entry_queries: max_concurrent_entry_queries.max(1),
+            semaphore: Arc::new(Semaphore::new(max_concurrent_entry_queries)),
             circuit_breaker: None,
             projection: None,
         };
@@ -162,6 +166,15 @@ impl EntityContainerWrapper {
     #[must_use]
     pub fn with_circuit_breaker(mut self, breaker: Arc<CircuitBreaker>) -> Self {
         self.circuit_breaker = Some(breaker);
+        self
+    }
+
+    /// Shares `semaphore` with other pages instead of using this wrapper's
+    /// private one, so concurrent entity loads across pages are capped
+    /// process-wide (see [`Configuration::entity_load_semaphore`]).
+    #[must_use]
+    pub fn with_shared_semaphore(mut self, semaphore: Arc<Semaphore>) -> Self {
+        self.semaphore = semaphore;
         self
     }
 
@@ -215,23 +228,16 @@ impl EntityContainerWrapper {
             .map(<[String]>::to_vec)
             .collect();
 
-        // Fast path: a single chunk or concurrency-of-1 means no semaphore
-        // overhead and no extra task spawn — preserves the historical behaviour
-        // for the common small-page case.
-        if chunks.len() <= 1 || self.max_concurrent_entry_queries == 1 {
-            for chunk in &chunks {
-                self.load_chunk_with_retries(api, chunk).await?;
-            }
-            return Ok(());
-        }
-
-        let semaphore = Arc::new(Semaphore::new(self.max_concurrent_entry_queries));
+        // Every chunk goes through the semaphore, including a page with only
+        // one chunk: in production the semaphore is shared across pages, and
+        // a single-chunk page must still count against that global cap.
+        let semaphore = Arc::clone(&self.semaphore);
         let futures = chunks.into_iter().map(|chunk| {
             let semaphore = Arc::clone(&semaphore);
             let this = self.clone();
             async move {
                 let _permit = semaphore
-                    .acquire()
+                    .acquire_owned()
                     .await
                     .map_err(|e| anyhow!("semaphore closed: {e}"))?;
                 this.load_chunk_with_retries(api, &chunk).await
@@ -592,7 +598,7 @@ mod tests {
         // A misconfigured 0 would deadlock the semaphore — the constructor
         // must clamp it to a working minimum rather than trust the caller.
         let ecw = EntityContainerWrapper::new(0).await.unwrap();
-        assert_eq!(ecw.max_concurrent_entry_queries, 1);
+        assert_eq!(ecw.semaphore.available_permits(), 1);
     }
 
     #[tokio::test]

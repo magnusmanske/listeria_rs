@@ -3,9 +3,14 @@
 use crate::listeria_list::ListeriaList;
 use crate::result_cell_part::ResultCellPart;
 use anyhow::Result;
-use futures::future::join_all;
+use futures::StreamExt;
 use std::collections::HashMap;
 use wikimisc::sparql_value::SparqlValue;
+
+/// Region lookups in flight at once for one list. Every lookup is a SPARQL
+/// query; a list of thousands of located items must not queue thousands of
+/// queries and their future state at once.
+const MAX_CONCURRENT_REGION_QUERIES: usize = 4;
 
 impl super::ListProcessor {
     pub async fn process_regions(list: &mut ListeriaList) -> Result<()> {
@@ -103,19 +108,20 @@ impl super::ListProcessor {
     }
 
     async fn process_regions_get_entity_id2region(
-        list: &mut ListeriaList,
+        list: &ListeriaList,
         entity_ids: std::collections::HashSet<String>,
     ) -> HashMap<String, String> {
-        let entity_ids: Vec<String> = entity_ids.into_iter().collect();
-        let futures: Vec<_> = entity_ids
-            .iter()
-            .map(|entity_id| Self::get_region_for_entity_id(list, entity_id))
-            .collect();
-        join_all(futures)
-            .await
-            .into_iter()
-            .zip(entity_ids)
-            .filter_map(|(region, entity_id)| region.map(|r| (entity_id, r)))
-            .collect()
+        let mut entity_id2region = HashMap::new();
+        let stream = futures::stream::iter(entity_ids).map(|entity_id| async move {
+            let region = Self::get_region_for_entity_id(list, &entity_id).await;
+            (entity_id, region)
+        });
+        let mut stream = stream.buffer_unordered(MAX_CONCURRENT_REGION_QUERIES);
+        while let Some((entity_id, region)) = stream.next().await {
+            if let Some(region) = region {
+                entity_id2region.insert(entity_id, region);
+            }
+        }
+        entity_id2region
     }
 }

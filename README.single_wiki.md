@@ -44,7 +44,7 @@ This should not be necessary for an initial test.
 		"default": "{{Coord|$LAT$|$LON$|display=inline}}"
 	},
 	"max_sparql_simultaneous": 2,
-	"max_concurrent_entry_queries": 100,
+	"max_concurrent_entry_queries": 20,
 	"max_local_cached_entities": 3000,
 	"api_timeout": 600,
 	"ms_delay_after_edit": 100,

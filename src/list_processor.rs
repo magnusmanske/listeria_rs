@@ -368,75 +368,73 @@ mod tests {
         assert!(rows.is_empty());
     }
 
-    // ── identify_shadow_files ────────────────────────────────────────────────
+    // ── shadow_files_in_batch ────────────────────────────────────────────────
+
+    fn shadow_batch(files: &[&str], response: serde_json::Value) -> Vec<String> {
+        let files: Vec<String> = files.iter().map(|f| (*f).to_string()).collect();
+        ListProcessor::shadow_files_in_batch(&files, "File", &response)
+    }
 
     #[test]
-    fn test_identify_shadow_files_shared_file_excluded() {
-        let api_results = vec![(
-            "Example.jpg".to_string(),
+    fn test_shadow_files_in_batch_shared_file_excluded() {
+        let shadows = shadow_batch(
+            &["Example.jpg"],
             serde_json::json!({
                 "query": {
                     "pages": {
-                        "1": { "imagerepository": "shared" }
+                        "1": { "title": "File:Example.jpg", "imagerepository": "shared" }
                     }
                 }
             }),
-        )];
-        let shadows = ListProcessor::identify_shadow_files(api_results);
-        assert!(!shadows.contains("Example.jpg"));
-    }
-
-    #[test]
-    fn test_identify_shadow_files_local_file_included() {
-        let api_results = vec![(
-            "LocalOverride.jpg".to_string(),
-            serde_json::json!({
-                "query": {
-                    "pages": {
-                        "2": { "imagerepository": "local" }
-                    }
-                }
-            }),
-        )];
-        let shadows = ListProcessor::identify_shadow_files(api_results);
-        assert!(shadows.contains("LocalOverride.jpg"));
-    }
-
-    #[test]
-    fn test_identify_shadow_files_missing_query_pages_assumed_local() {
-        let api_results = vec![(
-            "Unknown.jpg".to_string(),
-            serde_json::json!({ "query": {} }),
-        )];
-        let shadows = ListProcessor::identify_shadow_files(api_results);
-        assert!(shadows.contains("Unknown.jpg"));
-    }
-
-    #[test]
-    fn test_identify_shadow_files_empty_input() {
-        let shadows = ListProcessor::identify_shadow_files(vec![]);
+        );
         assert!(shadows.is_empty());
     }
 
     #[test]
-    fn test_identify_shadow_files_mixed() {
-        let api_results = vec![
-            (
-                "Shadow.jpg".to_string(),
-                serde_json::json!({
-                    "query": { "pages": { "1": { "imagerepository": "local" } } }
-                }),
-            ),
-            (
-                "Fine.jpg".to_string(),
-                serde_json::json!({
-                    "query": { "pages": { "2": { "imagerepository": "shared" } } }
-                }),
-            ),
-        ];
-        let shadows = ListProcessor::identify_shadow_files(api_results);
-        assert!(shadows.contains("Shadow.jpg"));
-        assert!(!shadows.contains("Fine.jpg"));
+    fn test_shadow_files_in_batch_local_file_included() {
+        let shadows = shadow_batch(
+            &["LocalOverride.jpg"],
+            serde_json::json!({
+                "query": {
+                    "pages": {
+                        "2": { "title": "File:LocalOverride.jpg", "imagerepository": "local" }
+                    }
+                }
+            }),
+        );
+        assert_eq!(shadows, vec!["LocalOverride.jpg"]);
+    }
+
+    #[test]
+    fn test_shadow_files_in_batch_missing_pages_assumed_local() {
+        let shadows = shadow_batch(&["Unknown.jpg"], serde_json::json!({ "query": {} }));
+        assert_eq!(shadows, vec!["Unknown.jpg"]);
+    }
+
+    #[test]
+    fn test_shadow_files_in_batch_empty_input() {
+        let shadows = shadow_batch(&[], serde_json::json!({ "query": { "pages": {} } }));
+        assert!(shadows.is_empty());
+    }
+
+    #[test]
+    fn test_shadow_files_in_batch_matches_normalized_titles() {
+        let shadows = shadow_batch(
+            &["Shadow_file.jpg", "Fine.jpg", "Missing.jpg"],
+            serde_json::json!({
+                "query": {
+                    "normalized": [
+                        { "from": "File:Shadow_file.jpg", "to": "File:Shadow file.jpg" }
+                    ],
+                    "pages": {
+                        "1": { "title": "File:Shadow file.jpg", "imagerepository": "local" },
+                        "2": { "title": "File:Fine.jpg", "imagerepository": "shared" },
+                        "-1": { "title": "File:Missing.jpg", "missing": "", "imagerepository": "" }
+                    }
+                }
+            }),
+        );
+        assert_eq!(shadows, vec!["Shadow_file.jpg", "Missing.jpg"]);
     }
 
     // ── collect_stated_in_from_part ──────────────────────────────────────────

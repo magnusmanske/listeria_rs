@@ -13,9 +13,10 @@ use anyhow::{Result, anyhow};
 use dashmap::DashMap;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use std::{fs::File, io::BufReader, path::Path};
+use tokio::sync::Semaphore;
 use wikimisc::mediawiki::api::Api;
 use wikimisc::sparql_endpoint::{
     QLEVER_WIKIDATA_URL, SparqlEndpoint, WDQS_SCHOLARLY_URL, WDQS_URL, WIKIDATA_MAIN_URL,
@@ -184,6 +185,12 @@ pub struct Configuration {
     max_mw_apis_total: Option<usize>,
     max_local_cached_entities: usize,
     max_concurrent_entry_queries: usize,
+    /// Process-wide cap on in-flight entity-loading batches, created from
+    /// `max_concurrent_entry_queries` on first use and shared by all
+    /// `Configuration` clones and pages. Without sharing, the limit applied
+    /// per page and 64 pages could multiply the memory of concurrent
+    /// `wbgetentities` responses.
+    entity_load_semaphore: Arc<OnceLock<Arc<Semaphore>>>,
     api_timeout: u64,
     /// How often the MediaWiki client retries an edit while the wiki reports
     /// database replication lag (`maxlag`).
@@ -296,6 +303,7 @@ impl Default for Configuration {
             max_mw_apis_total: None,
             max_local_cached_entities: 0,
             max_concurrent_entry_queries: 0,
+            entity_load_semaphore: Arc::new(OnceLock::new()),
             api_timeout: 0,
             maxlag_retry_attempts: DEFAULT_MAXLAG_RETRY_ATTEMPTS,
             maxlag_retry_delay_sec: DEFAULT_MAXLAG_RETRY_DELAY_SEC,
@@ -640,11 +648,23 @@ impl Configuration {
     }
 
     /// Maximum number of `wbgetentities` outer batches that may be in flight
-    /// concurrently. A value of `1` keeps loading sequential. Clamped to `1`
-    /// at the call site (see [`EntityContainerWrapper::new`]) so a misconfigured
-    /// `0` cannot deadlock the entity-loading semaphore.
+    /// concurrently across the whole process. A value of `1` keeps loading
+    /// sequential. Clamped to `1` at the call site (see
+    /// [`EntityContainerWrapper::new`]) so a misconfigured `0` cannot deadlock
+    /// the entity-loading semaphore.
     pub const fn max_concurrent_entry_queries(&self) -> usize {
         self.max_concurrent_entry_queries
+    }
+
+    /// The process-wide semaphore capping concurrent entity-loading batches.
+    /// Shared by every [`Configuration`] clone, so all concurrently processed
+    /// pages together never exceed `max_concurrent_entry_queries` in-flight
+    /// `wbgetentities` requests.
+    pub fn entity_load_semaphore(&self) -> Arc<Semaphore> {
+        Arc::clone(
+            self.entity_load_semaphore
+                .get_or_init(|| Arc::new(Semaphore::new(self.max_concurrent_entry_queries.max(1)))),
+        )
     }
 
     /// Returns the limit on concurrent SPARQL requests to the given endpoint
@@ -1511,6 +1531,16 @@ mod tests {
     #[test]
     fn test_validate_valid_multi_wiki() {
         assert!(valid_config().validate().is_ok());
+    }
+
+    #[test]
+    fn test_entity_load_semaphore_shared_across_clones() {
+        let config = valid_config();
+        let clone = config.clone();
+        let first = config.entity_load_semaphore();
+        let second = clone.entity_load_semaphore();
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(first.available_permits(), 5);
     }
 
     #[test]

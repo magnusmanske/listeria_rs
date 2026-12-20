@@ -1,11 +1,21 @@
 //! Shadow-file and excess-file processing.
 
+use crate::ApiArc;
 use crate::listeria_list::ListeriaList;
 use crate::result_cell_part::ResultCellPart;
 use anyhow::Result;
-use futures::future::join_all;
+use futures::StreamExt;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+
+/// File titles per `action=query` request. MediaWiki accepts 50 titles for
+/// anonymous clients and 500 for bots; 50 keeps the POST body and response
+/// small. A list can reference thousands of distinct images, so querying them
+/// one by one and awaiting all at once kept as many requests and responses in
+/// memory as rows.
+const FILES_PER_REQUEST: usize = 50;
+/// File-info requests in flight at once for one list.
+const MAX_CONCURRENT_FILE_REQUESTS: usize = 4;
 
 impl super::ListProcessor {
     pub async fn process_remove_shadow_files(list: &mut ListeriaList) -> Result<()> {
@@ -14,10 +24,14 @@ impl super::ListProcessor {
         }
         let files_to_check = Self::get_files_to_check(list);
         list.shadow_files_mut().clear();
-        let param_list = Self::get_param_list_for_files(list, &files_to_check);
-
-        let api_results = Self::fetch_file_info(list, &param_list, files_to_check).await;
-        let shadow_files = Self::identify_shadow_files(api_results);
+        let total = files_to_check.len();
+        list.profile(&format!(
+            "ListProcessor::process_remove_shadow_files checking {total} files"
+        ))
+        .await;
+        let api_read = list.page_params().mw_api().clone();
+        let prefix = list.page_params().local_file_namespace_prefix().to_string();
+        let shadow_files = Self::fetch_shadow_files(api_read, &prefix, &files_to_check).await;
         Self::remove_shadow_files_from_rows(list, &shadow_files);
 
         *list.shadow_files_mut() = shadow_files;
@@ -38,50 +52,92 @@ impl super::ListProcessor {
             .check_for_shadow_images(list.wiki())
     }
 
-    async fn fetch_file_info(
-        list: &mut ListeriaList,
-        param_list: &[HashMap<String, String>],
-        files_to_check: Vec<String>,
-    ) -> Vec<(String, Value)> {
-        let page_params = list.page_params().clone();
-        let api_read = page_params.mw_api();
-
-        let mut futures = Vec::with_capacity(param_list.len());
-        for params in param_list {
-            futures.push(api_read.get_query_api_json(params));
+    /// Checks `files` on the local wiki in bounded batches.
+    ///
+    /// Requests are batched and only [`MAX_CONCURRENT_FILE_REQUESTS`] run at
+    /// once, so memory and upstream request rate scale with batches rather
+    /// than with the number of files on the list.
+    async fn fetch_shadow_files(api: ApiArc, prefix: &str, files: &[String]) -> HashSet<String> {
+        if files.is_empty() {
+            return HashSet::new();
         }
-        list.profile(&format!(
-            "ListProcessor::process_remove_shadow_files running {} futures",
-            futures.len()
-        ))
-        .await;
-
-        join_all(futures)
-            .await
-            .iter()
-            .zip(files_to_check)
-            .filter_map(|(result, filename)| match result {
-                Ok(j) => Some((filename, j.to_owned())),
-                _ => None,
+        let prefix = prefix.to_string();
+        let stream = futures::stream::iter(files.chunks(FILES_PER_REQUEST).map(<[String]>::to_vec))
+            .map(|chunk| {
+                let api = api.clone();
+                let prefix = prefix.clone();
+                async move {
+                    let titles = chunk
+                        .iter()
+                        .map(|file| format!("{prefix}:{file}"))
+                        .collect::<Vec<_>>()
+                        .join("|");
+                    let params: HashMap<String, String> = [
+                        ("action", "query"),
+                        ("prop", "imageinfo"),
+                        ("titles", titles.as_str()),
+                    ]
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect();
+                    match api.post_query_api_json(&params).await {
+                        Ok(response) => Self::shadow_files_in_batch(&chunk, &prefix, &response),
+                        Err(e) => {
+                            log::warn!("Could not check files for shadowing: {e}");
+                            Vec::new()
+                        }
+                    }
+                }
             })
+            .buffer_unordered(MAX_CONCURRENT_FILE_REQUESTS);
+        stream
+            .collect::<Vec<Vec<String>>>()
+            .await
+            .into_iter()
+            .flatten()
             .collect()
     }
 
-    pub(crate) fn identify_shadow_files(api_results: Vec<(String, Value)>) -> HashSet<String> {
-        api_results
+    /// The files of one batch that could be local uploads shadowing Commons,
+    /// from a batched `prop=imageinfo` reply.
+    pub(crate) fn shadow_files_in_batch(
+        files: &[String],
+        prefix: &str,
+        response: &Value,
+    ) -> Vec<String> {
+        let Some(pages) = response["query"]["pages"].as_object() else {
+            // No page data at all: keep the historical assumption that the
+            // files could be local (the single-file request did the same).
+            return files.to_vec();
+        };
+        let normalized: HashMap<&str, &str> = response["query"]["normalized"]
+            .as_array()
             .into_iter()
-            .filter_map(|(filename, j)| {
-                let could_be_local = j["query"]["pages"].as_object().map_or_else(
-                    || true,
-                    |results| {
-                        results
-                            .iter()
-                            .filter_map(|(_k, o)| o["imagerepository"].as_str())
-                            .any(|s| s != "shared")
-                    },
-                );
-                could_be_local.then_some(filename)
+            .flatten()
+            .filter_map(|entry| Some((entry["from"].as_str()?, entry["to"].as_str()?)))
+            .collect();
+        let by_title: HashMap<&str, &Value> = pages
+            .values()
+            .filter_map(|page| Some((page["title"].as_str()?, page)))
+            .collect();
+        files
+            .iter()
+            .filter(|file| {
+                let prefixed = format!("{prefix}:{file}");
+                let title = normalized
+                    .get(prefixed.as_str())
+                    .copied()
+                    .unwrap_or(prefixed.as_str());
+                match by_title.get(title) {
+                    Some(page) => page["imagerepository"]
+                        .as_str()
+                        .is_some_and(|repository| repository != "shared"),
+                    // A file absent from the reply may be local; the same
+                    // conservative assumption as a reply with no pages.
+                    None => true,
+                }
             })
+            .cloned()
             .collect()
     }
 
@@ -109,29 +165,5 @@ impl super::ListProcessor {
         files_to_check.sort_unstable();
         files_to_check.dedup();
         files_to_check
-    }
-
-    fn get_param_list_for_files(
-        list: &ListeriaList,
-        files_to_check: &[String],
-    ) -> Vec<HashMap<String, String>> {
-        files_to_check
-            .iter()
-            .map(|filename| {
-                let prefixed_filename = format!(
-                    "{}:{}",
-                    list.page_params().local_file_namespace_prefix(),
-                    filename
-                );
-                [
-                    ("action", "query"),
-                    ("titles", prefixed_filename.as_str()),
-                    ("prop", "imageinfo"),
-                ]
-                .into_iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect()
-            })
-            .collect()
     }
 }

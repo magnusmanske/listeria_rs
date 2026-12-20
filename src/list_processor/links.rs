@@ -105,19 +105,24 @@ impl super::ListProcessor {
     async fn get_labels_for_entity_ids(list: &mut ListeriaList, ids: Vec<String>) -> Vec<String> {
         let ecw = list.ecw().clone();
         let language: Arc<str> = list.language().into();
-        let futures: Vec<_> = ids
-            .into_iter()
-            .map(|id| {
-                let ecw = ecw.clone();
-                let language = Arc::clone(&language);
-                async move {
-                    ecw.get_entity(&id)
-                        .await
-                        .and_then(|e| e.label_in_locale(&language).map(|l| l.to_string()))
-                }
-            })
-            .collect();
-        let mut labels: Vec<String> = join_all(futures).await.into_iter().flatten().collect();
+        let mut labels: Vec<String> = Vec::new();
+        for chunk in ids.chunks(ITEMS_PER_YIELD) {
+            let futures: Vec<_> = chunk
+                .iter()
+                .map(|id| {
+                    let ecw = ecw.clone();
+                    let language = Arc::clone(&language);
+                    let id = id.clone();
+                    async move {
+                        ecw.get_entity(&id)
+                            .await
+                            .and_then(|e| e.label_in_locale(&language).map(|l| l.to_string()))
+                    }
+                })
+                .collect();
+            labels.extend(join_all(futures).await.into_iter().flatten());
+            tokio::task::yield_now().await;
+        }
         labels.sort();
         labels.dedup();
         labels
@@ -147,25 +152,28 @@ impl super::ListProcessor {
     async fn find_keep_flags(list: &mut ListeriaList) -> Vec<bool> {
         let wiki: Arc<str> = list.wiki().into();
         let ecw = list.ecw().clone();
-
-        let futures: Vec<_> = list
-            .results()
-            .iter()
-            .map(|row| {
-                let ecw = ecw.clone();
-                let wiki = Arc::clone(&wiki);
-                let entity_id = row.entity_id().to_string();
-                async move {
-                    ecw.get_entity(&entity_id).await.is_some_and(|entity| {
-                        entity
-                            .sitelinks()
-                            .as_ref()
-                            .map_or_else(|| true, |sl| !sl.iter().any(|s| *s.site() == *wiki))
-                    })
-                }
-            })
-            .collect();
-        join_all(futures).await
+        let mut flags = Vec::with_capacity(list.results().len());
+        for chunk in list.results().chunks(ITEMS_PER_YIELD) {
+            let futures: Vec<_> = chunk
+                .iter()
+                .map(|row| {
+                    let ecw = ecw.clone();
+                    let wiki = Arc::clone(&wiki);
+                    let entity_id = row.entity_id().to_string();
+                    async move {
+                        ecw.get_entity(&entity_id).await.is_some_and(|entity| {
+                            entity
+                                .sitelinks()
+                                .as_ref()
+                                .map_or_else(|| true, |sl| !sl.iter().any(|s| *s.site() == *wiki))
+                        })
+                    }
+                })
+                .collect();
+            flags.extend(join_all(futures).await);
+            tokio::task::yield_now().await;
+        }
+        flags
     }
 
     pub(crate) fn set_keep_flags(list: &mut ListeriaList, keep_flags: Vec<bool>) {

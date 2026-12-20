@@ -119,6 +119,7 @@ impl ListeriaList {
             sparql_table: Arc::new(SparqlTableVec::new()),
             ecw: EntityContainerWrapper::new(page_params.config().max_concurrent_entry_queries())
                 .await?
+                .with_shared_semaphore(page_params.config().entity_load_semaphore())
                 .with_circuit_breaker(
                     page_params
                         .config()

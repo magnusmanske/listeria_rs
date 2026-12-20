@@ -10,8 +10,28 @@ use wikimisc::mediawiki::api::Api;
 
 /// Page language lookups, keyed by `wiki|page`. The language of a page rarely
 /// changes and the lookup costs an API round-trip, so it is shared across all
-/// pages processed in the same run and across tests.
+/// pages processed in the same run and across tests. Bounded because every
+/// processed page adds an entry and the bot runs for weeks.
 static PAGE_LANGUAGE_CACHE: LazyLock<DashMap<String, Option<String>>> = LazyLock::new(DashMap::new);
+
+/// Cap on [`PAGE_LANGUAGE_CACHE`]; when full, the cache is cleared rather than
+/// growing with every page the long-lived bot processes.
+const MAX_PAGE_LANGUAGE_CACHE_ENTRIES: usize = 10_000;
+/// Cap on [`IMAGE_CENTER_KEYWORD_CACHE`], in case a long run meets many wikis
+/// or API hosts.
+const MAX_IMAGE_CENTER_KEYWORD_CACHE_ENTRIES: usize = 1_000;
+
+/// Inserts into a cache, clearing it first when `max_entries` is reached and
+/// `key` is new. Updating an existing key never clears the cache.
+fn cache_insert<K, V>(cache: &DashMap<K, V>, key: K, value: V, max_entries: usize)
+where
+    K: Eq + std::hash::Hash,
+{
+    if cache.len() >= max_entries && !cache.contains_key(&key) {
+        cache.clear();
+    }
+    cache.insert(key, value);
+}
 
 /// The English spelling of the image-alignment magic word, used when a wiki's
 /// own spelling cannot be determined.
@@ -101,7 +121,12 @@ impl PageParams {
                     .as_str()
                     .map(str::to_string)
             });
-        PAGE_LANGUAGE_CACHE.insert(key, language.clone());
+        cache_insert(
+            &PAGE_LANGUAGE_CACHE,
+            key,
+            language.clone(),
+            MAX_PAGE_LANGUAGE_CACHE_ENTRIES,
+        );
         language
     }
 
@@ -142,7 +167,12 @@ impl PageParams {
         let Some(keyword) = keyword else {
             return DEFAULT_IMAGE_CENTER_KEYWORD.to_string();
         };
-        IMAGE_CENTER_KEYWORD_CACHE.insert(cache_key, keyword.clone());
+        cache_insert(
+            &IMAGE_CENTER_KEYWORD_CACHE,
+            cache_key,
+            keyword.clone(),
+            MAX_IMAGE_CENTER_KEYWORD_CACHE_ENTRIES,
+        );
         keyword
     }
 
@@ -352,5 +382,22 @@ mod tests {
             PageParams::parse_image_center_keyword(&serde_json::json!({})),
             None
         );
+    }
+
+    #[test]
+    fn test_cache_insert_bounds_memory() {
+        let cache: DashMap<u32, u32> = DashMap::new();
+        for i in 0..3 {
+            cache_insert(&cache, i, i, 3);
+        }
+        assert_eq!(cache.len(), 3);
+        // Updating an existing key keeps the cache.
+        cache_insert(&cache, 1, 10, 3);
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache.get(&1).map(|v| *v), Some(10));
+        // A new key at the cap clears the cache first, so it stays bounded.
+        cache_insert(&cache, 99, 99, 3);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.get(&99).map(|v| *v), Some(99));
     }
 }

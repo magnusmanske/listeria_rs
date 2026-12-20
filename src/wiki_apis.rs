@@ -254,9 +254,11 @@ impl WikiApis {
     }
 
     async fn get_current_pages_on_wiki(&self, wiki: &str) -> Result<Vec<String>> {
-        // Only for the wiki's namespace names, so the shared read-only `Api`
-        // will do.
-        let mw_api = self.site_matrix.cached_api_for_wiki(wiki).await?;
+        // Only for the wiki's namespace names. Use a fresh read-only `Api`
+        // and drop it at the end of this call: `update_wikis` visits every
+        // wiki once, and caching an `Api` (siteinfo, HTTP client) for each of
+        // them kept all of them in memory at the same time.
+        let mw_api = self.site_matrix.get_api_for_wiki(wiki).await?;
         let template_start = self
             .config
             .get_local_template_title_start(wiki)?
