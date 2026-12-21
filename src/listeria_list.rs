@@ -313,7 +313,14 @@ impl ListeriaList {
                 | ColumnType::PropertyQualifierValue((_, _, qualifier)) => {
                     qualifiers.push(qualifier.clone());
                 }
-                _ => {}
+                ColumnType::Number
+                | ColumnType::Label
+                | ColumnType::Item
+                | ColumnType::Qid
+                | ColumnType::Property(_)
+                | ColumnType::Field(_)
+                | ColumnType::File(_)
+                | ColumnType::Unknown => {}
             }
         }
         EntityProjection::default()
@@ -334,7 +341,17 @@ impl ListeriaList {
             | ColumnType::PropertyQualifier((p, _))
             | ColumnType::PropertyQualifierValue((p, _, _))
             | ColumnType::File(FileSource::Property(p)) => Some(p.clone()),
-            _ => None,
+            ColumnType::Number
+            | ColumnType::Label
+            | ColumnType::LabelLang(_)
+            | ColumnType::AliasLang(_)
+            | ColumnType::Description(_)
+            | ColumnType::Item
+            | ColumnType::Qid
+            | ColumnType::Field(_)
+            | ColumnType::Sitelink(_)
+            | ColumnType::File(FileSource::Field(_))
+            | ColumnType::Unknown => None,
         });
         let sort = self.params.sort().iter().filter_map(|mode| match mode {
             SortMode::Property(p) => Some(p.clone()),

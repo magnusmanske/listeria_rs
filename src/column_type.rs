@@ -328,7 +328,7 @@ impl ColumnType {
                 ReferencesParameter::All => {
                     Self::get_references_for_statement(&statement, list.language())
                 }
-                _ => None,
+                ReferencesParameter::None => None,
             };
             parts.push(PartWithReference::new(
                 ResultCellPart::from_snak(statement.main_snak()),
