@@ -24,10 +24,8 @@ lint:
     - prettier@3.3.2
     - trivy@0.52.1
     - yamllint@1.35.1
-    - clippy@1.76.0
     - git-diff-check
     - osv-scanner@1.7.4
-    - rustfmt@1.65.0
     - taplo@0.8.1
     - trufflehog@3.78.1
 actions:

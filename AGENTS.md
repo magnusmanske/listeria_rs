@@ -18,7 +18,8 @@ cargo build --release       # build
 cargo test                  # run all tests
 cargo test <test_name>      # run a single test
 cargo bench                 # benchmarks (Criterion)
-trunk fmt                   # format & lint (rustfmt + clippy + more)
+cargo fmt                   # format
+cargo clippy --all-targets -- -D warnings   # lint
 ./build.sh                  # trigger Toolforge deployment build
 ./restart.sh                # restart bot on Toolforge
 ./webservice.sh             # (re)start the website on Toolforge (`web` in the Procfile)
