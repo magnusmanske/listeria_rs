@@ -3445,9 +3445,9 @@ checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
 
 [[package]]
 name = "toolforge"
-version = "6.3.0"
+version = "6.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d201540fc22a5fd67542fe9f54b911d1b1ccf852d04f998df675a882b4d08025"
+checksum = "3b9b6f1a0d1cf9a570f98fadaaa951566c47346f2b9df5b6738ab8863dfd2146"
 dependencies = [
  "dirs",
  "mysql_async",
@@ -3874,8 +3874,8 @@ dependencies = [
 
 [[package]]
 name = "wikimisc"
-version = "0.4.0"
-source = "git+https://github.com/magnusmanske/wikimisc#7abab382a606efe92f0ba6aadd7de49c0fbef45a"
+version = "0.4.1"
+source = "git+https://github.com/magnusmanske/wikimisc#99ed3dd096e7a3996f4e6f6f42450cf294cc9afd"
 dependencies = [
  "axum",
  "axum-extra",
