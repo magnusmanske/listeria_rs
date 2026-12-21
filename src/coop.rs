@@ -27,11 +27,27 @@ pub(crate) async fn yield_every(index: usize) {
     }
 }
 
+/// Runs `f` on the blocking thread pool.
+pub(crate) async fn run_blocking<F, T>(f: F) -> anyhow::Result<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| anyhow::anyhow!("spawn_blocking join error: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn test_run_blocking_returns_the_value() {
+        assert_eq!(run_blocking(|| 42).await.unwrap(), 42);
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn test_yield_every_lets_another_task_run() {

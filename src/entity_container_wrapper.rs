@@ -1,6 +1,7 @@
 //! Wrapper for entity container with caching and batch loading.
 
 use crate::circuit_breaker::{CircuitBreaker, with_breaker};
+use crate::coop::run_blocking;
 use crate::entity_projection::EntityProjection;
 use crate::listeria_error::ListeriaError;
 use crate::my_entity::MyEntity;
@@ -326,9 +327,7 @@ impl EntityContainerWrapper {
             .filter(|id| !self.entities.contains_key(*id))
             .map(|id| id.to_owned())
             .collect();
-        tokio::task::spawn_blocking(move || Self::unique_shuffle_entity_ids(&new_ids))
-            .await
-            .map_err(|e| anyhow!("spawn_blocking join error: {e}"))
+        run_blocking(move || Self::unique_shuffle_entity_ids(&new_ids)).await
     }
 
     fn unique_shuffle_entity_ids(ids: &[String]) -> Vec<String> {

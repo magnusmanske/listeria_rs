@@ -62,9 +62,7 @@ impl Renderer for RendererTabbedData {
             }
         }
         let ret = Self::tabular_document(&language, &column_labels, credits.as_deref(), &ret_data);
-        tokio::task::spawn_blocking(move || format!("{ret}"))
-            .await
-            .map_err(|e| anyhow!("spawn_blocking join error: {e}"))
+        crate::coop::run_blocking(move || format!("{ret}")).await
     }
 
     async fn get_new_wikitext(
@@ -74,7 +72,7 @@ impl Renderer for RendererTabbedData {
     ) -> Result<Option<String>> {
         // TODO use local template name
         let wikitext = wikitext.to_owned();
-        tokio::task::spawn_blocking(move || {
+        crate::coop::run_blocking(move || -> Result<Option<String>> {
             let (before, blob, end_template, after) =
                 RendererTabbedData::extract_template_parts(&wikitext)?;
 
@@ -97,8 +95,7 @@ impl Renderer for RendererTabbedData {
 
             Ok(Some(new_wikitext))
         })
-        .await
-        .map_err(|e| anyhow!("spawn_blocking join error: {e}"))?
+        .await?
     }
 }
 
@@ -198,9 +195,8 @@ impl RendererTabbedData {
         let data_page = self
             .tabbed_data_page_name(list)
             .ok_or_else(|| anyhow!("Data page name too long"))?;
-        let text = tokio::task::spawn_blocking(move || ::serde_json::to_string(&tabbed_data_json))
-            .await
-            .map_err(|e| anyhow!("spawn_blocking join error: {e}"))??;
+        let text =
+            crate::coop::run_blocking(move || ::serde_json::to_string(&tabbed_data_json)).await??;
         // `get_edit_token` needs a mutable handle; the API is cheap to clone.
         let mut api = commons_api.clone();
         let token = api.get_edit_token().await?;

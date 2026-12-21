@@ -139,7 +139,7 @@ impl super::ListProcessor {
         }
 
         let mut owned = std::mem::take(results);
-        owned = tokio::task::spawn_blocking(move || {
+        owned = crate::coop::run_blocking(move || {
             let mut rows: Vec<(ResultRow, Vec<String>)> = owned.into_iter().zip(row_keys).collect();
             rows.sort_by(|(a, a_keys), (b, b_keys)| {
                 for (colnum, datatype) in datatypes.iter().enumerate() {
@@ -156,8 +156,7 @@ impl super::ListProcessor {
             }
             rows.into_iter().map(|(row, _keys)| row).collect()
         })
-        .await
-        .map_err(|e| anyhow!("spawn_blocking join error: {e}"))?;
+        .await?;
         *results = owned;
 
         Ok(())
