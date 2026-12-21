@@ -1,4 +1,4 @@
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
 use listeria::column::Column;
 use listeria::column_type::ColumnType;
 use listeria::reference::Reference;
@@ -7,6 +7,7 @@ use listeria::result_cell_part::{
 };
 use listeria::template::Template;
 use listeria::template_params::{LinksType, ReferencesParameter, SectionType, SortMode, SortOrder};
+use std::hint::black_box;
 use wikimisc::wikibase::Snak;
 
 // ---------------------------------------------------------------------------
