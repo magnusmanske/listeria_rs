@@ -3843,8 +3843,8 @@ dependencies = [
 
 [[package]]
 name = "wikimisc"
-version = "0.3.9"
-source = "git+https://github.com/magnusmanske/wikimisc#9340e2f88440421fb7047a1749fc1f760d7313a1"
+version = "0.4.0"
+source = "git+https://github.com/magnusmanske/wikimisc#7abab382a606efe92f0ba6aadd7de49c0fbef45a"
 dependencies = [
  "axum",
  "axum-extra",
