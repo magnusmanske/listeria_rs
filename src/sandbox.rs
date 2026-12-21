@@ -159,7 +159,15 @@ pub fn policy(json: &Value, command: Command, env: &Environment) -> Policy {
     let mut read_only = Vec::new();
 
     // TLS roots, read lazily.
-    for path in ["/etc/ssl", "/usr/share/ca-certificates"] {
+    for path in [
+        "/etc/ssl",
+        "/usr/share/ca-certificates",
+        "/etc/pki",
+        "/usr/lib/ssl",
+        "/etc/openssl",
+        "/etc/certs",
+        "/var/ssl",
+    ] {
         push_existing(&mut read_only, path);
     }
     if let Some(path) = &env.ssl_cert_file {
@@ -192,10 +200,14 @@ pub fn policy(json: &Value, command: Command, env: &Environment) -> Policy {
         "/proc/self",
         "/proc/cpuinfo",
         "/proc/stat",
+        "/proc/meminfo",
         "/proc/sys/kernel/hostname",
+        "/proc/sys/vm/overcommit_memory",
         "/etc/hostname",
         "/sys/fs/cgroup",
         "/sys/devices/system/cpu",
+        "/sys/devices/system/node",
+        "/sys/kernel/mm/transparent_hugepage",
     ] {
         push_existing(&mut read_only, path);
     }
@@ -381,11 +393,25 @@ pub fn apply(policy: &Policy) -> Result<SandboxStatus> {
         RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope,
     };
 
-    let mut ruleset = Ruleset::default()
-        .handle_access(AccessFs::from_all(ABI::V10))?
-        .handle_access(AccessNet::from_all(ABI::V10))?
-        .scope(Scope::from_all(ABI::V10))?
-        .create()?;
+    let abi = match status() {
+        SandboxSupport::Available { effective_abi, .. } => ABI::from(i32::from(effective_abi)),
+        SandboxSupport::NotEnabled
+        | SandboxSupport::NotImplemented
+        | SandboxSupport::UnsupportedPlatform
+        | SandboxSupport::Failed => return Ok(SandboxStatus::NotEnforced),
+    };
+    if abi == ABI::Unsupported {
+        return Ok(SandboxStatus::NotEnforced);
+    }
+
+    let mut ruleset = Ruleset::default().handle_access(AccessFs::from_all(abi))?;
+    if abi >= ABI::V4 {
+        ruleset = ruleset.handle_access(AccessNet::from_all(abi))?;
+    }
+    if abi >= ABI::V6 {
+        ruleset = ruleset.scope(Scope::from_all(ABI::V6))?;
+    }
+    let mut ruleset = ruleset.create()?;
 
     for path in &policy.read_only {
         let fd = match PathFd::new(path) {
@@ -403,14 +429,18 @@ pub fn apply(policy: &Policy) -> Result<SandboxStatus> {
         ruleset = ruleset.add_rule(PathBeneath::new(fd, access))?;
     }
 
-    for port in &policy.connect_tcp {
-        ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::ConnectTcp))?;
+    if abi >= ABI::V4 {
+        for port in &policy.connect_tcp {
+            ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::ConnectTcp))?;
+        }
+        for port in &policy.bind_tcp {
+            ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::BindTcp))?;
+        }
     }
-    for port in &policy.bind_tcp {
-        ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::BindTcp))?;
-    }
-    for port in &policy.send_udp {
-        ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::ConnectSendUdp))?;
+    if abi >= ABI::V10 {
+        for port in &policy.send_udp {
+            ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::ConnectSendUdp))?;
+        }
     }
 
     let status = ruleset.no_new_privs(true).restrict_self()?;
@@ -551,6 +581,116 @@ mod tests {
         assert_eq!(
             mode_from(&json!({"sandbox": "require"}), Some("off")),
             SandboxMode::Off
+        );
+        assert_eq!(
+            mode_from(&json!({"sandbox": "bogus"}), None),
+            SandboxMode::BestEffort
+        );
+        assert_eq!(
+            mode_from(&json!({"sandbox": " BESt_Effort "}), None),
+            SandboxMode::BestEffort
+        );
+        assert_eq!(SandboxMode::Off.to_string(), "off");
+        assert_eq!(SandboxMode::BestEffort.to_string(), "best-effort");
+        assert_eq!(SandboxMode::Require.to_string(), "require");
+    }
+
+    #[test]
+    fn test_policy_status_port_alias_and_extra_ports() {
+        let json = json!({
+            "status_port": 8082,
+            "sandbox": {"extra_connect_ports": [1234, "bad", 70000, -1]}
+        });
+        let policy = policy(&json, Command::SingleWiki, &Environment::default());
+        assert!(policy.bind_tcp.contains(&8082));
+        assert_eq!(
+            policy.connect_tcp,
+            [53, 80, 443, 1234, 3306].into_iter().collect()
+        );
+    }
+
+    #[test]
+    fn test_policy_skips_missing_paths() {
+        let env = Environment {
+            ssl_cert_file: Some(PathBuf::from("/definitely/not/here/ca.pem")),
+            ssl_cert_dir: Some(PathBuf::from("/definitely/not/here/certs")),
+            ..Environment::default()
+        };
+        let policy = policy(&sample_config(), Command::Page, &env);
+        assert!(
+            !policy
+                .read_only
+                .contains(&PathBuf::from("/definitely/not/here/ca.pem"))
+        );
+        assert!(
+            !policy
+                .read_only
+                .contains(&PathBuf::from("/definitely/not/here/certs"))
+        );
+    }
+
+    #[test]
+    fn test_policy_from_template_config() {
+        let json: Value = serde_json::from_str(include_str!("../config.json.template"))
+            .expect("config.json.template is valid JSON");
+        let policy = policy(&json, Command::Wikidata, &Environment::default());
+        for port in [443, 80, 53, 3306] {
+            assert!(policy.connect_tcp.contains(&port), "missing port {port}");
+        }
+        assert!(policy.bind_tcp.is_empty());
+        assert!(
+            policy
+                .read_only
+                .iter()
+                .all(|path| !path.ends_with("config.json"))
+        );
+    }
+
+    #[test]
+    fn test_sandbox_support_values() {
+        let available = SandboxSupport::Available {
+            effective_abi: 4,
+            kernel_abi: None,
+        };
+        assert_eq!(available.abi(), 4);
+        assert_eq!(available.to_string(), "Landlock: ABI 4");
+        assert_eq!(
+            SandboxSupport::Available {
+                effective_abi: 10,
+                kernel_abi: Some(11),
+            }
+            .to_string(),
+            "Landlock: ABI 10 (kernel ABI 11)"
+        );
+        assert_eq!(SandboxSupport::NotEnabled.abi(), 0);
+        assert_eq!(
+            SandboxSupport::NotImplemented.to_string(),
+            "Landlock: not available (not implemented)"
+        );
+        assert_eq!(
+            SandboxSupport::Failed.to_string(),
+            "Landlock: not available (probe failed)"
+        );
+        assert_eq!(SandboxStatus::FullyEnforced.to_string(), "fully enforced");
+        assert_eq!(
+            SandboxStatus::PartiallyEnforced.to_string(),
+            "partially enforced"
+        );
+        assert_eq!(SandboxStatus::NotEnforced.to_string(), "not enforced");
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn test_status_and_apply_stub_on_other_systems() {
+        assert_eq!(status(), SandboxSupport::UnsupportedPlatform);
+        assert_eq!(status().abi(), 0);
+        assert_eq!(
+            status().to_string(),
+            "Landlock: not available (unsupported platform)"
+        );
+        assert_eq!(
+            apply(&Policy::default()).expect("stub cannot fail"),
+            SandboxStatus::NotEnforced
         );
     }
 }
