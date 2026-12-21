@@ -36,7 +36,6 @@ wikimisc = { git = "https://github.com/magnusmanske/wikimisc", features = [
 tokio = { version = "^1", features = ["full", "rt-multi-thread"] }
 futures = "0.3"
 blake3 = "1"
-tempfile = "3"
 anyhow = "^1"
 thiserror = "^2"
 reqwest = { version = "0.13", features = ["gzip", "deflate", "brotli"] }
