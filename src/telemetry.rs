@@ -111,6 +111,12 @@ pub fn set_max_threads(max_threads: usize) {
     gauge!("listeria_max_threads").set(max_threads as f64);
 }
 
+/// Sets `listeria_sandbox_abi`, the effective Landlock ABI (0 when
+/// unavailable).
+pub fn set_sandbox_abi(abi: u8) {
+    gauge!("listeria_sandbox_abi").set(f64::from(abi));
+}
+
 /// Counts a page being processed in `listeria_bots_running` for as long as it lives.
 #[derive(Debug)]
 pub struct RunningBot(());
@@ -142,6 +148,7 @@ mod tests {
         record_sparql_failure();
         record_circuit_breaker_trip(BREAKER_SPARQL);
         set_max_threads(8);
+        set_sandbox_abi(0);
         drop(RunningBot::start());
     }
 }

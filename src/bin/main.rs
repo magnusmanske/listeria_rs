@@ -5,7 +5,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use listeria::{configuration::Configuration, main_commands::MainCommands, telemetry};
+use listeria::{configuration::Configuration, main_commands::MainCommands, sandbox, telemetry};
 use std::sync::Arc;
 
 #[derive(Parser)]
@@ -53,6 +53,8 @@ async fn main() -> Result<()> {
     // `tracing` to stderr, with `log` bridged in; filter from `RUST_LOG`
     // (e.g. `RUST_LOG=listeria=debug`), else `info`.
     wikimisc::logging::init();
+    let sandbox_support = sandbox::status();
+    log::info!("{sandbox_support}");
     let cli = Args::parse();
 
     let config_file = cli.config;
@@ -68,6 +70,8 @@ async fn main() -> Result<()> {
         // Enable profiling for single-use commands (page, update-wikis, load-test-entities).
         None => config.with_profiling(true),
     };
+
+    telemetry::set_sandbox_abi(sandbox_support.abi());
 
     let mut main = MainCommands {
         config: Arc::new(config),

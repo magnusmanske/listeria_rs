@@ -42,6 +42,7 @@ pub mod result_cell;
 pub mod result_cell_part;
 pub mod result_generator;
 pub mod result_row;
+pub mod sandbox;
 pub mod secret;
 pub mod sparql_results;
 pub mod sparql_server_repository;
