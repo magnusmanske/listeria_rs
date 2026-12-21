@@ -10,6 +10,7 @@
 use super::bot_status_repository::{PageDetails, PageRow, StatusCount};
 use super::params::Params;
 use super::{PageResult, WebState, html};
+use crate::wiki_page_result::PageStatus;
 use axum::extract::State;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -19,14 +20,14 @@ use wikimisc::title::{page_url, percent_encode, ucfirst};
 /// Most pages listed for a status of a wiki.
 const MAX_LISTED_PAGES: usize = 10_000;
 /// The statuses shown for each wiki, in this order; any others it has follow.
-const MAIN_STATUSES: &[&str] = &[
-    "OK",
-    "FAIL",
-    "RETRY",
-    "PAUSED",
-    "TRANSLATION",
-    "RUNNING",
-    "WAITING",
+const MAIN_STATUSES: &[PageStatus] = &[
+    PageStatus::Ok,
+    PageStatus::Fail,
+    PageStatus::Retry,
+    PageStatus::Paused,
+    PageStatus::Translation,
+    PageStatus::Running,
+    PageStatus::Waiting,
 ];
 /// The group of wikis whose server is unknown.
 const OTHER_GROUP: &str = "other";
@@ -121,12 +122,14 @@ impl WikiSummary {
 
     /// The statuses to show: the main ones, then any others this wiki has.
     fn statuses(&self) -> Vec<&str> {
-        let others = self
+        let main: Vec<&str> = MAIN_STATUSES.iter().map(|status| status.as_str()).collect();
+        let others: Vec<&str> = self
             .pages
             .keys()
             .map(String::as_str)
-            .filter(|status| !MAIN_STATUSES.contains(status));
-        MAIN_STATUSES.iter().copied().chain(others).collect()
+            .filter(|status| !main.contains(status))
+            .collect();
+        main.into_iter().chain(others).collect()
     }
 
     fn site_link(&self) -> String {
@@ -210,7 +213,7 @@ fn group_view(group: &str, summaries: &[WikiSummary]) -> String {
         escape::html(&ucfirst(group))
     );
     for summary in summaries.iter().filter(|summary| summary.group() == group) {
-        let ok = summary.with_status("OK");
+        let ok = summary.with_status(PageStatus::Ok.as_str());
         let _ = write!(
             ret,
             "<tr><th>{}</th><td>{}</td>{}{}{}</tr>",

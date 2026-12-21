@@ -4,7 +4,7 @@ use crate::ApiArc;
 use crate::configuration::Configuration;
 use crate::listeria_page::ListeriaPage;
 use crate::wiki_apis::WikiApis;
-use crate::wiki_page_result::WikiPageResult;
+use crate::wiki_page_result::{PageStatus, WikiPageResult};
 use std::sync::Arc;
 
 /// Where the per-wiki MediaWiki API comes from.
@@ -66,7 +66,7 @@ impl ListeriaBotWiki {
                     return WikiPageResult::new(
                         &self.wiki,
                         page,
-                        "FAIL",
+                        PageStatus::Fail,
                         format!("Could not acquire MW API handle: {e}"),
                     );
                 }
@@ -80,7 +80,7 @@ impl ListeriaBotWiki {
                     return WikiPageResult::new(
                         &self.wiki,
                         page,
-                        "FAIL",
+                        PageStatus::Fail,
                         format!("Could not open/parse page '{page}': {e}"),
                     );
                 }
@@ -94,6 +94,6 @@ impl ListeriaBotWiki {
         if let Err(wpr) = listeria_page.update_source_page().await {
             return *wpr;
         }
-        WikiPageResult::new(&self.wiki, page, "OK", "".to_string())
+        WikiPageResult::new(&self.wiki, page, PageStatus::Ok, "".to_string())
     }
 }

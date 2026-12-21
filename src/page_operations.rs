@@ -2,7 +2,7 @@ use crate::circuit_breaker::with_breaker;
 use crate::listeria_page::ListeriaPage;
 use crate::page_element::PageElement;
 use crate::telemetry;
-use crate::wiki_page_result::WikiPageResult;
+use crate::wiki_page_result::{PageStatus, WikiPageResult};
 use anyhow::{Result, anyhow};
 use std::collections::HashMap;
 use std::fmt::Display;
@@ -155,7 +155,7 @@ impl PageOperations {
                     return Err(Box::new(WikiPageResult::new(
                         page.page_params().wiki(),
                         page.page_params().page(),
-                        "DELETED",
+                        PageStatus::Deleted,
                         "Wiki says this page is missing".to_string(),
                     )));
                 }
@@ -163,7 +163,7 @@ impl PageOperations {
                     return Err(Box::new(WikiPageResult::new(
                         page.page_params().wiki(),
                         page.page_params().page(),
-                        "INVALID",
+                        PageStatus::Invalid,
                         "Wiki says this page has an invalid title".to_string(),
                     )));
                 }
@@ -171,7 +171,7 @@ impl PageOperations {
                     return Err(Box::new(WikiPageResult::new(
                         page.page_params().wiki(),
                         page.page_params().page(),
-                        "FAIL",
+                        PageStatus::Fail,
                         other.to_string(),
                     )));
                 }
@@ -514,7 +514,7 @@ mod tests {
         let page = create_test_page().await;
         let result = PageOperations::fail(&page, "Test error message");
 
-        assert_eq!(result.result(), "FAIL");
+        assert_eq!(result.result(), PageStatus::Fail);
         assert!(result.message().contains("Test error message"));
     }
 

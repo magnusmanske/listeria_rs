@@ -7,7 +7,7 @@ use crate::page_to_process::PageToProcess;
 use crate::pagestatus_repository::PageStatusRepository;
 use crate::sparql_server_repository::SparqlServerRepository;
 use crate::wiki_apis::WikiApis;
-use crate::wiki_page_result::WikiPageResult;
+use crate::wiki_page_result::{PageStatus, WikiPageResult};
 use anyhow::{Result, anyhow};
 use dashmap::DashMap;
 use dashmap::DashSet;
@@ -116,7 +116,7 @@ impl ListeriaBot for ListeriaBotWikidata {
         {
             info!(target: "lock", "Found a priority page: {:?}", page);
             self.pagestatus
-                .update_page_status(page.title(), page.wiki(), "RUNNING", "PREPARING")
+                .update_page_status(page.title(), page.wiki(), PageStatus::Running, "PREPARING")
                 .await?;
             self.running.insert(page.id());
             return Ok(page);
@@ -130,7 +130,7 @@ impl ListeriaBot for ListeriaBotWikidata {
 
         info!(target: "lock", "Found a page: {:?}", page);
         self.pagestatus
-            .update_page_status(page.title(), page.wiki(), "RUNNING", "PREPARING")
+            .update_page_status(page.title(), page.wiki(), PageStatus::Running, "PREPARING")
             .await?;
         self.running.insert(page.id());
         Ok(page)
@@ -144,7 +144,7 @@ impl ListeriaBot for ListeriaBotWikidata {
         let bot = self.create_bot_for_wiki(page.wiki());
         let mut wpr = bot.process_page(page.title(), Some(page.id())).await;
         wpr.standardize_message();
-        if wpr.result() == "RETRY" {
+        if wpr.result() == PageStatus::Retry {
             // A transient failure (the wiki was lagging when the edit was
             // saved, or replied with an error page): queue it again soon
             // instead of leaving it behind the whole backlog of older pages.
@@ -173,7 +173,7 @@ impl ListeriaBotWikidata {
     /// until the next `reset_running` on bot restart.
     pub async fn mark_page_failed(&self, wiki: &str, page: &str, message: &str) -> Result<()> {
         self.pagestatus
-            .update_page_status(page, wiki, "FAIL", message)
+            .update_page_status(page, wiki, PageStatus::Fail, message)
             .await
     }
 

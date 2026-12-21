@@ -6,6 +6,7 @@
 
 use crate::database_pool::DatabasePool;
 use crate::page_to_process::PageToProcess;
+use crate::wiki_page_result::PageStatus;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use wikimisc::mysql_async::{from_row, params, prelude::*};
@@ -112,12 +113,12 @@ impl PageStatusRepository {
         &self,
         page: &str,
         wiki: &str,
-        status: &str,
+        status: PageStatus,
         message: &str,
     ) -> Result<()> {
         let write = StatusWrite {
             timestamp: Self::timestamp_now(),
-            priority: if status == "RUNNING" {
+            priority: if status.keeps_priority() {
                 "`priority`"
             } else {
                 "0"
@@ -138,7 +139,7 @@ impl PageStatusRepository {
         &self,
         page: &str,
         wiki: &str,
-        status: &str,
+        status: PageStatus,
         message: &str,
         delay_sec: u64,
     ) -> Result<()> {
@@ -172,7 +173,7 @@ impl PageStatusRepository {
         &self,
         page: &str,
         wiki: &str,
-        status: &str,
+        status: PageStatus,
         message: &str,
         write: StatusWrite,
     ) -> Result<()> {
@@ -187,7 +188,7 @@ impl PageStatusRepository {
                     "wiki" => wiki,
                     "page" => page,
                     "timestamp" => timestamp,
-                    "status" => status,
+                    "status" => status.as_str(),
                     "message" => message.chars().take(200).collect::<String>(),
                 };
                 let sql = format!(
@@ -341,26 +342,19 @@ mod tests {
     /// Verify that the priority SQL fragment is consistent with what the
     /// repository generates. This mirrors the logic previously tested in
     /// listeria_bot_wikidata (which held this logic inline).
+    use crate::wiki_page_result::PageStatus;
+
     #[test]
     fn test_priority_fragment_running_keeps_existing() {
-        let status = "RUNNING";
-        let fragment = if status == "RUNNING" {
-            "`priority`"
-        } else {
-            "0"
-        };
-        assert_eq!(fragment, "`priority`");
+        assert!(PageStatus::Running.keeps_priority());
     }
 
     #[test]
     fn test_priority_fragment_other_resets_to_zero() {
-        for status in &["OK", "FAIL", "TRANSLATION", "INVALID", "DELETED"] {
-            let fragment = if *status == "RUNNING" {
-                "`priority`"
-            } else {
-                "0"
-            };
-            assert_eq!(fragment, "0", "status={status} should reset priority");
+        for status in PageStatus::ALL {
+            if *status != PageStatus::Running {
+                assert!(!status.keeps_priority(), "status={status}");
+            }
         }
     }
 

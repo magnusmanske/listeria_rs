@@ -2,7 +2,7 @@
 
 use crate::status_server::{AppState, StatusServer};
 use crate::telemetry;
-use crate::wiki_page_result::WikiPageResult;
+use crate::wiki_page_result::{PageStatus, WikiPageResult};
 use crate::{
     configuration::Configuration, entity_container_wrapper::EntityContainerWrapper,
     listeria_bot::ListeriaBot, listeria_bot_single::ListeriaBotSingle,
@@ -80,7 +80,7 @@ impl PageOutcome {
     fn record_telemetry(&self, runtime: Duration) {
         match self {
             Self::Done(result) => telemetry::record_page(result.result(), runtime),
-            Self::Failed(_) => telemetry::record_page(telemetry::STATUS_ERROR, runtime),
+            Self::Failed(_) => telemetry::record_page(PageStatus::Error, runtime),
             Self::Aborted(PageAbort::TimedOut(_)) => telemetry::record_page_timeout(runtime),
             Self::Aborted(PageAbort::Panicked(_)) => telemetry::record_page_panic(runtime),
         }
@@ -396,10 +396,10 @@ impl MainCommands {
             let mut result = match outcome {
                 PageOutcome::Done(result) => result,
                 PageOutcome::Failed(e) => {
-                    WikiPageResult::new("wiki", page.title(), "Error", e.to_string())
+                    WikiPageResult::new("wiki", page.title(), PageStatus::Error, e.to_string())
                 }
                 PageOutcome::Aborted(abort) => {
-                    WikiPageResult::new("wiki", page.title(), "Error", abort.to_string())
+                    WikiPageResult::new("wiki", page.title(), PageStatus::Error, abort.to_string())
                 }
             };
             result.set_runtime(runtime);
@@ -475,10 +475,15 @@ mod tests {
     #[tokio::test]
     async fn test_run_page_passes_results_and_errors_through() {
         let done = run_page(NO_TIMEOUT, async {
-            Ok(WikiPageResult::new("wiki", "Page", "OK", String::new()))
+            Ok(WikiPageResult::new(
+                "wiki",
+                "Page",
+                PageStatus::Ok,
+                String::new(),
+            ))
         })
         .await;
-        assert!(matches!(done, PageOutcome::Done(result) if result.result() == "OK"));
+        assert!(matches!(done, PageOutcome::Done(result) if result.result() == PageStatus::Ok));
         let failed = run_page(NO_TIMEOUT, async { Err(anyhow!("nope")) }).await;
         assert!(matches!(failed, PageOutcome::Failed(e) if e.to_string() == "nope"));
     }

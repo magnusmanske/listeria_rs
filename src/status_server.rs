@@ -1,6 +1,6 @@
 //! Status server for displaying bot statistics and health information.
 
-use crate::wiki_page_result::WikiPageResult;
+use crate::wiki_page_result::{PageStatus, WikiPageResult};
 use anyhow::Result;
 use axum::{Router, extract::State, response::Html, routing::get};
 use std::{
@@ -129,7 +129,7 @@ impl StatusServer {
                     html,
                     "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
                     link,
-                    escape::html(result.result()),
+                    escape::html(result.result().as_str()),
                     escape::html(result.message())
                 );
             }
@@ -162,7 +162,7 @@ impl StatusServer {
 
         let problems: Vec<_> = snapshot
             .iter()
-            .filter(|(_page, result)| result.result() != "OK")
+            .filter(|(_page, result)| result.result() != PageStatus::Ok)
             .map(|(page, result)| (page.clone(), result.clone()))
             .collect();
 
@@ -292,7 +292,12 @@ mod tests {
     fn test_build_problems_table_shows_result_and_message() {
         let problems = vec![(
             "My page".to_string(),
-            WikiPageResult::new("enwiki", "My page", "FAIL", "Something broke".to_string()),
+            WikiPageResult::new(
+                "enwiki",
+                "My page",
+                PageStatus::Fail,
+                "Something broke".to_string(),
+            ),
         )];
         let html = StatusServer::build_problems_table(&problems, &None);
         assert!(html.contains("My page"));
@@ -304,7 +309,7 @@ mod tests {
     fn test_build_problems_table_with_pattern_creates_link() {
         let problems = vec![(
             "My page".to_string(),
-            WikiPageResult::new("enwiki", "My page", "FAIL", "error".to_string()),
+            WikiPageResult::new("enwiki", "My page", PageStatus::Fail, "error".to_string()),
         )];
         let html = StatusServer::build_problems_table(
             &problems,
@@ -318,7 +323,7 @@ mod tests {
     fn test_build_problems_table_link_encodes_title_like_mediawiki() {
         let problems = vec![(
             "User:Foo/Bär & \"co\"".to_string(),
-            WikiPageResult::new("enwiki", "page", "FAIL", "error".to_string()),
+            WikiPageResult::new("enwiki", "page", PageStatus::Fail, "error".to_string()),
         )];
         let html = StatusServer::build_problems_table(
             &problems,
@@ -334,7 +339,7 @@ mod tests {
     fn test_build_problems_table_escapes_html_in_page_name() {
         let problems = vec![(
             "<b>bold & special</b>".to_string(),
-            WikiPageResult::new("enwiki", "page", "FAIL", "error".to_string()),
+            WikiPageResult::new("enwiki", "page", PageStatus::Fail, "error".to_string()),
         )];
         let html = StatusServer::build_problems_table(&problems, &None);
         assert!(
@@ -354,15 +359,11 @@ mod tests {
             WikiPageResult::new(
                 "enwiki",
                 "page",
-                "FAIL<script>",
+                PageStatus::Fail,
                 "<img src=x onerror=\"alert('xss')\">".to_string(),
             ),
         )];
         let html = StatusServer::build_problems_table(&problems, &None);
-        assert!(
-            !html.contains("FAIL<script>"),
-            "raw <script> tag must not appear in the result cell"
-        );
         assert!(
             !html.contains("<img src=x"),
             "raw <img must not appear in the message cell"
@@ -371,7 +372,7 @@ mod tests {
             !html.contains("onerror=\"alert"),
             "raw onerror handler must not appear unescaped"
         );
-        assert!(html.contains("&lt;script&gt;"));
+        assert!(html.contains("FAIL"));
         assert!(html.contains("&lt;img"));
     }
 
@@ -437,7 +438,7 @@ mod tests {
         let mut pages = HashMap::new();
         pages.insert(
             "enwiki:Test".to_string(),
-            WikiPageResult::new("enwiki", "Test", "FAIL", "timeout".to_string()),
+            WikiPageResult::new("enwiki", "Test", PageStatus::Fail, "timeout".to_string()),
         );
 
         let state = AppState {
