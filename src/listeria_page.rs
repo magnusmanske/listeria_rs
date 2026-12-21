@@ -263,10 +263,8 @@ mod tests {
     use crate::render_wikitext::RendererWikitext;
     use crate::renderer::Renderer;
     use crate::*;
-    use serde_json::Value;
     use std::collections::HashMap;
     use std::fs;
-    use std::io::BufReader;
     use std::path::PathBuf;
 
     /// Standard fixture test config: namespace_blocks cleared, prefer_preferred from config.json.
@@ -284,9 +282,7 @@ mod tests {
             &TEST_CONFIG_BASE
         };
         cell.get_or_init(|| async move {
-            let file = std::fs::File::open("config.json").unwrap();
-            let reader = BufReader::new(file);
-            let mut j: Value = serde_json::from_reader(reader).unwrap();
+            let mut j = crate::test_utils::test_config_json();
             j["namespace_blocks"] = json!({});
             if prefer_preferred_false {
                 j["prefer_preferred"] = json!(false);
@@ -676,11 +672,8 @@ mod tests {
     #[tokio::test]
     async fn edit_wikitext() {
         let data = read_fixture_from_file(PathBuf::from("test_data/edit_wikitext.fixture"));
-        let mw_api = wikimisc::mediawiki::api::Api::new("https://en.wikipedia.org/w/api.php")
-            .await
-            .unwrap();
-        let mw_api = Arc::new(mw_api);
-        let config = Arc::new(Configuration::new_from_file("config.json").await.unwrap());
+        let mw_api = crate::test_utils::cached_api("https://en.wikipedia.org/w/api.php").await;
+        let config = cached_config(false).await;
         let mut page = ListeriaPage::new(
             config,
             mw_api,

@@ -549,19 +549,11 @@ mod tests {
         schedule.abort();
     }
 
-    use std::fs;
     use wiremock::matchers::{body_string_contains, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     async fn create_test_config() -> Arc<Configuration> {
-        let config_content =
-            fs::read_to_string("config.json").expect("config.json file should exist for tests");
-        let j: serde_json::Value =
-            serde_json::from_str(&config_content).expect("config.json should be valid JSON");
-        let config = Configuration::new_from_json(j)
-            .await
-            .expect("Configuration should be created from JSON");
-        Arc::new(config)
+        crate::test_utils::cached_config().await
     }
 
     fn create_main_commands(config: Arc<Configuration>) -> MainCommands {
@@ -751,10 +743,7 @@ mod tests {
 
         // Test with an invalid URL
         let result = main_commands
-            .update_page(
-                "Test Page",
-                "http://invalid-url-that-does-not-exist.local/api.php",
-            )
+            .update_page("Test Page", "http://127.0.0.1:1/api.php")
             .await;
 
         assert!(result.is_err(), "Should return error for invalid URL");
