@@ -8,15 +8,22 @@ use crate::wiki_page_result::WikiPageResult;
 use anyhow::{Result, anyhow};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OnceCell};
+
+/// Cursor over the template's transclusions: the continuation token, the
+/// loaded page cache and whether the last batch was the end.
+#[derive(Debug, Default)]
+struct Paging {
+    ticontinue: Option<String>,
+    page_cache: Vec<PageToProcess>,
+    end_reached: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct ListeriaBotSingle {
     config: Arc<Configuration>,
-    ticontinue: Arc<Mutex<Option<String>>>,
-    page_cache: Arc<Mutex<Vec<PageToProcess>>>,
-    template_inclusion_end_reached: Arc<Mutex<bool>>,
-    the_bot: Arc<Mutex<Option<Arc<ListeriaBotWiki>>>>,
+    paging: Arc<Mutex<Paging>>,
+    the_bot: OnceCell<Arc<ListeriaBotWiki>>,
     running: usize,
 }
 
@@ -29,10 +36,8 @@ impl ListeriaBot for ListeriaBotSingle {
     async fn new_from_config(config: Arc<Configuration>) -> Result<Self> {
         Ok(Self {
             config,
-            ticontinue: Arc::new(Mutex::new(None)),
-            page_cache: Arc::new(Mutex::new(Vec::new())),
-            template_inclusion_end_reached: Arc::new(Mutex::new(false)),
-            the_bot: Arc::new(Mutex::new(None)),
+            paging: Arc::new(Mutex::new(Paging::default())),
+            the_bot: OnceCell::new(),
             running: 0,
         })
     }
@@ -85,43 +90,44 @@ impl ListeriaBot for ListeriaBotSingle {
 
     /// Returns a page to be processed.
     async fn prepare_next_single_page(&self) -> Result<PageToProcess> {
-        if self.page_cache_is_empty().await {
-            if *self.template_inclusion_end_reached.lock().await {
+        let mut paging = self.paging.lock().await;
+        if paging.page_cache.is_empty() {
+            if paging.end_reached {
                 // Throw an error but only once, so the caller knows the list has been processed
-                *self.template_inclusion_end_reached.lock().await = false;
+                paging.end_reached = false;
                 return Err(anyhow!("End of template inclusion reached"));
             }
-            self.load_more_pages().await?;
+            self.load_more_pages(&mut paging).await?;
         }
-        let ret = match self.page_cache.lock().await.pop() {
-            Some(page) => page,
-            None => return Err(anyhow!("No pages available")),
-        };
-        Ok(ret)
+        paging
+            .page_cache
+            .pop()
+            .ok_or_else(|| anyhow!("No pages available"))
     }
 }
 
 impl ListeriaBotSingle {
     async fn create_bot_for_wiki(&self, wiki: &str) -> Option<Arc<ListeriaBotWiki>> {
-        let mut the_bot = self.the_bot.lock().await;
-        if let Some(bot) = &*the_bot {
+        if let Some(bot) = self.the_bot.get() {
             return Some(Arc::clone(bot));
         }
-        let mw_api = self.config.get_default_wbapi().ok()?;
-        let bot = ListeriaBotWiki::new_with_direct_api(wiki, mw_api.clone(), self.config.clone());
-        let bot = Arc::new(bot);
-        *the_bot = Some(Arc::clone(&bot));
-        Some(bot)
-    }
-
-    async fn page_cache_is_empty(&self) -> bool {
-        self.page_cache.lock().await.is_empty()
+        let mw_api = self.config.get_default_wbapi().ok()?.clone();
+        let wiki = wiki.to_string();
+        let config = self.config.clone();
+        let bot = self
+            .the_bot
+            .get_or_init(|| async move {
+                Arc::new(ListeriaBotWiki::new_with_direct_api(&wiki, mw_api, config))
+            })
+            .await;
+        Some(Arc::clone(bot))
     }
 
     fn get_start_template(&self) -> Result<String> {
         self.config.get_local_template_title_start("wiki")
     }
-    async fn load_more_pages(&self) -> Result<()> {
+
+    async fn load_more_pages(&self, paging: &mut Paging) -> Result<()> {
         let api = self.config.get_default_wbapi()?;
         let mut params: HashMap<String, String> = [
             ("action", "query"),
@@ -136,8 +142,7 @@ impl ListeriaBotSingle {
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
-        let mut ticontinue_lock = self.ticontinue.lock().await;
-        if let Some(ticontinue) = &*ticontinue_lock {
+        if let Some(ticontinue) = &paging.ticontinue {
             params.insert("ticontinue".to_string(), ticontinue.clone());
         }
         let result = api.get_query_api_json(&params).await?;
@@ -160,14 +165,87 @@ impl ListeriaBotSingle {
                     Some(PageToProcess::from_parts(parts))
                 })
                 .collect();
-            *(self.page_cache.lock().await) = pages;
+            paging.page_cache = pages;
         }
         if let Some(s) = result["continue"]["ticontinue"].as_str() {
-            *ticontinue_lock = Some(s.to_string());
+            paging.ticontinue = Some(s.to_string());
         } else {
-            *ticontinue_lock = None;
-            *self.template_inclusion_end_reached.lock().await = true;
+            paging.ticontinue = None;
+            paging.end_reached = true;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::listeria_bot::ListeriaBot;
+    use serde_json::json;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    async fn bot_with_mock_server(response: serde_json::Value) -> (MockServer, ListeriaBotSingle) {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/w/api.php"))
+            .and(query_param("meta", "siteinfo"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "query": {"general": {"wikiid": "wiki", "lang": "en"}}
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/w/api.php"))
+            .and(query_param("prop", "transcludedin"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .mount(&server)
+            .await;
+        let mut j = crate::test_utils::test_config_json();
+        j["apis"]["wikidata"] = json!(format!("{}/w/api.php", server.uri()));
+        j["template_start"] = json!("Wikidata list");
+        j["template_end"] = json!("Wikidata list end");
+        let config = Arc::new(Configuration::new_from_json(j).await.unwrap());
+        let bot = ListeriaBotSingle::new_from_config(config).await.unwrap();
+        (server, bot)
+    }
+
+    fn page_response(continue_token: Option<&str>) -> serde_json::Value {
+        let mut response = json!({
+            "query": {
+                "pages": {
+                    "1": {
+                        "transcludedin": [
+                            {"pageid": 10, "title": "Page:One"},
+                            {"pageid": 11, "title": "Page:Two"}
+                        ]
+                    }
+                }
+            }
+        });
+        if let Some(token) = continue_token {
+            response["continue"] = json!({"ticontinue": token});
+        }
+        response
+    }
+
+    #[tokio::test]
+    async fn test_load_more_pages_continues() {
+        let (_server, bot) = bot_with_mock_server(page_response(Some("next"))).await;
+        let mut paging = bot.paging.lock().await;
+        bot.load_more_pages(&mut paging).await.unwrap();
+        assert_eq!(paging.page_cache.len(), 2);
+        assert_eq!(paging.ticontinue.as_deref(), Some("next"));
+        assert!(!paging.end_reached);
+    }
+
+    #[tokio::test]
+    async fn test_load_more_pages_end_reached() {
+        let (_server, bot) = bot_with_mock_server(page_response(None)).await;
+        let mut paging = bot.paging.lock().await;
+        bot.load_more_pages(&mut paging).await.unwrap();
+        assert_eq!(paging.page_cache.len(), 2);
+        assert_eq!(paging.ticontinue, None);
+        assert!(paging.end_reached);
     }
 }
