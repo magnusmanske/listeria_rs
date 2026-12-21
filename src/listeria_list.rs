@@ -729,7 +729,8 @@ impl ListeriaList {
             &expanded,
             &self.sparql_variables_used(),
             endpoint_rewrites,
-        )?;
+        )
+        .map_err(|e| e.to_string())?;
         Ok(Some(QleverCandidate {
             migration,
             endpoint,

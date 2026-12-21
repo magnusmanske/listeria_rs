@@ -18,7 +18,33 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use thiserror::Error;
 use wikimisc::sparql_rewrite::{QleverRewrite, rewrite_for_qlever};
+
+/// Why a query cannot be migrated to QLever.
+#[derive(Debug, Error, PartialEq)]
+pub enum MigrationBlocked {
+    #[error("query uses template syntax that does not expand")]
+    UnexpandedTemplate,
+
+    #[error("query uses template syntax and needs rewriting")]
+    TemplateNeedsRewrite,
+
+    #[error("rewritten query cannot be stored in a template")]
+    CannotStoreInTemplate,
+
+    #[error("the QLever rewriter cannot handle this query: {0}")]
+    Rewriter(String),
+
+    #[error("QLever cannot run {0}")]
+    UnsupportedFeature(&'static str),
+
+    #[error("malformed xsd:dateTime literal {0}")]
+    MalformedDateTime(String),
+
+    #[error("plain xsd:duration value")]
+    PlainDuration,
+}
 
 /// A query that is safe to send to the configured QLever endpoint, plus the
 /// name to write into the template's `sparql_endpoint=` parameter.
@@ -46,9 +72,9 @@ impl QleverMigration {
         expanded: &str,
         used_variables: &HashSet<String>,
         endpoint_rewrites: bool,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, MigrationBlocked> {
         if expanded.contains("{{") {
-            return Err("query uses template syntax that does not expand".to_string());
+            return Err(MigrationBlocked::UnexpandedTemplate);
         }
         let query = translate(expanded, used_variables)?;
         let template_query = if query == expanded {
@@ -58,7 +84,7 @@ impl QleverMigration {
             // A rewrite of the expanded query would freeze the templates'
             // current output into the page.
             if !endpoint_rewrites {
-                return Err("query uses template syntax and needs rewriting".to_string());
+                return Err(MigrationBlocked::TemplateNeedsRewrite);
             }
             None
         } else {
@@ -76,9 +102,9 @@ impl QleverMigration {
 /// parameter, so it is written as `{{!}}`, which the bot turns back into `|`
 /// when it reads the template. Any other `{{` or `}}` could open or close a
 /// template, so a query containing one is refused.
-fn for_template(query: &str) -> Result<String, String> {
+fn for_template(query: &str) -> Result<String, MigrationBlocked> {
     if query.contains("{{") || query.contains("}}") {
-        return Err("rewritten query cannot be stored in a template".to_string());
+        return Err(MigrationBlocked::CannotStoreInTemplate);
     }
     Ok(query.replace('|', "{{!}}"))
 }
@@ -89,22 +115,27 @@ fn for_template(query: &str) -> Result<String, String> {
 /// `used_variables` are the result variables the list reads (in any case);
 /// the label-service rewrite keeps the outputs among them and may discard
 /// the others.
-pub fn translate(query: &str, used_variables: &HashSet<String>) -> Result<String, String> {
+pub fn translate(
+    query: &str,
+    used_variables: &HashSet<String>,
+) -> Result<String, MigrationBlocked> {
     let is_used = |variable: &str| used_variables.contains(&variable.to_uppercase());
     let query = match rewrite_for_qlever(query, is_used) {
         QleverRewrite::Rewritten(query) => query,
         QleverRewrite::Unchanged => query.to_string(),
-        QleverRewrite::Unsupported(reason) => return Err(reason.to_string()),
+        QleverRewrite::Unsupported(reason) => {
+            return Err(MigrationBlocked::Rewriter(reason.to_string()));
+        }
     };
 
     if let Some(feature) = unsupported_feature(&query) {
-        return Err(format!("QLever cannot run {feature}"));
+        return Err(MigrationBlocked::UnsupportedFeature(feature));
     }
     if let Some(literal) = malformed_date_time(&query) {
-        return Err(format!("malformed xsd:dateTime literal {literal}"));
+        return Err(MigrationBlocked::MalformedDateTime(literal.to_string()));
     }
     if PLAIN_DURATION.is_match(&query) {
-        return Err("plain xsd:duration value".to_string());
+        return Err(MigrationBlocked::PlainDuration);
     }
 
     Ok(query)
@@ -217,7 +248,7 @@ mod tests {
         stored: &str,
         expanded: &str,
         endpoint_rewrites: bool,
-    ) -> Result<QleverMigration, String> {
+    ) -> Result<QleverMigration, MigrationBlocked> {
         QleverMigration::plan(
             ENDPOINT,
             stored,
@@ -280,14 +311,14 @@ mod tests {
     fn test_plan_refuses_a_template_query_the_endpoint_cannot_rewrite() {
         let stored = LABELLED.replace("wd:Q5", "{{Class}}");
         let error = plan(&stored, LABELLED, false).unwrap_err();
-        assert!(error.contains("template"), "{error}");
+        assert_eq!(error, MigrationBlocked::TemplateNeedsRewrite);
     }
 
     #[test]
     fn test_plan_refuses_templates_that_do_not_expand() {
         let stored = "SELECT ?item { ?item wdt:P31 {{Class}} }";
         let error = plan(stored, stored, true).unwrap_err();
-        assert!(error.contains("template"), "{error}");
+        assert_eq!(error, MigrationBlocked::UnexpandedTemplate);
     }
 
     #[test]
@@ -296,15 +327,24 @@ mod tests {
             for_template("SELECT ?x { ?x ?p ?o }"),
             Ok("SELECT ?x { ?x ?p ?o }".to_string())
         );
-        assert!(for_template("SELECT ?x { { ?x ?p ?o }}").is_err());
-        assert!(for_template("SELECT ?x {{ ?x ?p ?o } }").is_err());
+        assert_eq!(
+            for_template("SELECT ?x { { ?x ?p ?o }}"),
+            Err(MigrationBlocked::CannotStoreInTemplate)
+        );
+        assert_eq!(
+            for_template("SELECT ?x {{ ?x ?p ?o } }"),
+            Err(MigrationBlocked::CannotStoreInTemplate)
+        );
     }
 
     #[test]
     fn test_mwapi_is_refused() {
         let query = "SELECT ?item ?title { SERVICE wikibase:mwapi { bd:serviceParam wikibase:api \"Search\" . } }";
         let error = translate(query, &used(&[])).unwrap_err();
-        assert!(error.contains("MediaWiki API"), "{error}");
+        assert_eq!(
+            error,
+            MigrationBlocked::UnsupportedFeature("the MediaWiki API service")
+        );
     }
 
     #[test]
@@ -314,7 +354,13 @@ mod tests {
             "SERVICE wikibase:box { ?item wdt:P625 ?loc . }",
         ] {
             let query = format!("SELECT ?item WHERE {{ {feature} }}");
-            assert!(translate(&query, &used(&[])).is_err(), "{query}");
+            assert!(
+                matches!(
+                    translate(&query, &used(&[])),
+                    Err(MigrationBlocked::UnsupportedFeature(_))
+                ),
+                "{query}"
+            );
         }
     }
 
@@ -322,7 +368,13 @@ mod tests {
     fn test_bd_sample_and_slice_are_refused() {
         for feature in ["bd:sample", "bd:slice"] {
             let query = format!("SELECT ?item WHERE {{ SERVICE {feature} {{ ?item ?p ?o }} }}");
-            assert!(translate(&query, &used(&[])).is_err(), "{query}");
+            assert!(
+                matches!(
+                    translate(&query, &used(&[])),
+                    Err(MigrationBlocked::UnsupportedFeature(_))
+                ),
+                "{query}"
+            );
         }
     }
 
@@ -341,7 +393,10 @@ mod tests {
     fn test_gas_service_is_refused() {
         let query = "PREFIX gas: <http://www.bigdata.com/rdf/gas#> SELECT ?item WHERE { SERVICE gas:service { gas:program gas:gasClass \"com.bigdata.rdf.graph.analytics.SSSP\" . } }";
         let error = translate(query, &used(&[])).unwrap_err();
-        assert!(error.contains("GAS"), "{error}");
+        assert_eq!(
+            error,
+            MigrationBlocked::UnsupportedFeature("the GAS service")
+        );
     }
 
     #[test]
@@ -351,7 +406,13 @@ mod tests {
             "wikibase:isSomeValue(STR(?value))",
         ] {
             let query = format!("SELECT ?item WHERE {{ BIND({function} AS ?x) }}");
-            assert!(translate(&query, &used(&[])).is_err(), "{query}");
+            assert!(
+                matches!(
+                    translate(&query, &used(&[])),
+                    Err(MigrationBlocked::UnsupportedFeature(_))
+                ),
+                "{query}"
+            );
         }
     }
 
@@ -375,7 +436,10 @@ mod tests {
         ] {
             let query = format!(r#"SELECT ?item WHERE {{ FILTER(?d < "{value}"^^xsd:dateTime) }}"#);
             let error = translate(&query, &used(&[])).unwrap_err();
-            assert!(error.contains("dateTime"), "{error}");
+            assert_eq!(
+                error,
+                MigrationBlocked::MalformedDateTime(value.to_string())
+            );
         }
     }
 
@@ -399,7 +463,7 @@ mod tests {
     fn test_plain_duration_is_refused() {
         let query = r#"SELECT ?item WHERE { BIND("P2M"^^xsd:duration AS ?x) }"#;
         let error = translate(query, &used(&[])).unwrap_err();
-        assert!(error.contains("duration"), "{error}");
+        assert_eq!(error, MigrationBlocked::PlainDuration);
     }
 
     #[test]
@@ -413,6 +477,9 @@ mod tests {
         // Alias outputs cannot be rewritten.
         let query = "SELECT ?item ?itemAltLabel WHERE { ?item wdt:P31 wd:Q5 . SERVICE wikibase:label { bd:serviceParam wikibase:language \"en\" . } }";
         let error = translate(query, &used(&["itemAltLabel"])).unwrap_err();
-        assert!(error.contains("label service"), "{error}");
+        assert!(
+            matches!(error, MigrationBlocked::Rewriter(ref reason) if reason.contains("label service")),
+            "{error}"
+        );
     }
 }
