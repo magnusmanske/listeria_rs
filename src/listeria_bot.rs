@@ -9,9 +9,6 @@ use anyhow::Result;
 
 #[allow(async_fn_in_trait)]
 pub trait ListeriaBot {
-    async fn new(config_file: &str) -> Result<Self>
-    where
-        Self: Sized;
     async fn new_from_config(config: Arc<Configuration>) -> Result<Self>
     where
         Self: Sized;

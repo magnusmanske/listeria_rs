@@ -152,7 +152,6 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 #[derive(Debug, Clone)]
 pub struct MainCommands {
     pub config: Arc<Configuration>,
-    pub config_file: String,
 }
 
 impl MainCommands {
@@ -561,10 +560,7 @@ mod tests {
     }
 
     fn create_main_commands(config: Arc<Configuration>) -> MainCommands {
-        MainCommands {
-            config,
-            config_file: "config.json".to_string(),
-        }
+        MainCommands { config }
     }
 
     /// Helper to create a mock API response for tokens
@@ -844,10 +840,8 @@ mod tests {
         let config = Arc::new(Configuration::default());
         let main_commands = MainCommands {
             config: config.clone(),
-            config_file: "test_config.json".to_string(),
         };
 
-        assert_eq!(main_commands.config_file, "test_config.json");
         assert!(Arc::ptr_eq(&main_commands.config, &config));
     }
 

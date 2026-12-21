@@ -5,7 +5,13 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use listeria::{configuration::Configuration, main_commands::MainCommands, sandbox, telemetry};
+use listeria::{
+    configuration::Configuration,
+    main_commands::MainCommands,
+    sandbox::{self, SandboxSupport},
+    telemetry,
+};
+use serde_json::Value;
 use std::sync::Arc;
 
 #[derive(Parser)]
@@ -48,17 +54,9 @@ impl Commands {
     }
 }
 
-#[tokio::main(flavor = "multi_thread")]
-async fn main() -> Result<()> {
-    // `tracing` to stderr, with `log` bridged in; filter from `RUST_LOG`
-    // (e.g. `RUST_LOG=listeria=debug`), else `info`.
-    wikimisc::logging::init();
-    let sandbox_support = sandbox::status();
-    log::info!("{sandbox_support}");
-    let cli = Args::parse();
-
-    let config_file = cli.config;
-    let config = Configuration::new_from_file(&config_file).await?;
+/// Runs the selected command inside the runtime.
+async fn run(cli: Args, json: Value, sandbox_support: SandboxSupport) -> Result<()> {
+    let config = Configuration::new_from_json(json).await?;
 
     let config = match cli.cmd.service_component() {
         Some(component) => {
@@ -75,7 +73,6 @@ async fn main() -> Result<()> {
 
     let mut main = MainCommands {
         config: Arc::new(config),
-        config_file,
     };
 
     let result = match cli.cmd {
@@ -88,6 +85,27 @@ async fn main() -> Result<()> {
     };
     telemetry::shutdown(&result).await;
     result
+}
+
+fn main() -> Result<()> {
+    // `tracing` to stderr, with `log` bridged in; filter from `RUST_LOG`
+    // (e.g. `RUST_LOG=listeria=debug`), else `info`.
+    wikimisc::logging::init();
+    let sandbox_support = sandbox::status();
+    log::info!("{sandbox_support}");
+    let cli = Args::parse();
+
+    let json = Configuration::read_json(&cli.config)?;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let task = runtime.spawn(run(cli, json, sandbox_support));
+    match runtime.block_on(task) {
+        Ok(result) => result,
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /*

@@ -5,7 +5,7 @@
 
 use crate::adaptive_limiter::AdaptiveLimiter;
 use crate::circuit_breaker::CircuitBreaker;
-use crate::coop::run_blocking;
+
 use crate::database_pool::DatabasePool;
 use crate::secret::Secret;
 use crate::telemetry::{self, TelemetryConfig};
@@ -408,16 +408,18 @@ impl Configuration {
         wiki.ends_with("wiktionary")
     }
 
+    /// Reads and parses a configuration file, without network access or a
+    /// runtime, so the sandbox can be applied before the runtime starts.
+    pub fn read_json<P: AsRef<Path>>(path: P) -> Result<Value> {
+        let file = File::open(path)?;
+        let reader = BufReader::new(file);
+        let j = serde_json::from_reader(reader)?;
+        Ok(j)
+    }
+
     /// Loads configuration from a JSON file.
     pub async fn new_from_file<P: AsRef<Path>>(path: P) -> Result<Self> {
-        let path = path.as_ref().to_path_buf();
-        let j = run_blocking(move || -> Result<Value> {
-            let file = File::open(path)?;
-            let reader = BufReader::new(file);
-            let j = serde_json::from_reader(reader)?;
-            Ok(j)
-        })
-        .await??;
+        let j = Self::read_json(path)?;
         Self::new_from_json(j).await
     }
 
