@@ -2,6 +2,7 @@
 
 use crate::circuit_breaker::{CircuitBreaker, with_breaker};
 use crate::entity_projection::EntityProjection;
+use crate::listeria_error::ListeriaError;
 use crate::my_entity::MyEntity;
 use crate::render_context::RenderContext;
 
@@ -366,7 +367,13 @@ impl EntityContainerWrapper {
             Some(breaker) => {
                 with_breaker(
                     breaker,
-                    || anyhow!("entity-loading circuit open"),
+                    || {
+                        ListeriaError::CircuitOpen {
+                            kind: "Entity loading",
+                            target: api.api_url().to_string(),
+                        }
+                        .into()
+                    },
                     || async { self.load_entities_into_entity_cache(api, &ids).await },
                 )
                 .await

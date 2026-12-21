@@ -1,6 +1,6 @@
 //! Result tracking for processed wiki pages.
 
-use crate::page_operations::NON_JSON_RESPONSE;
+use crate::listeria_error::ListeriaError;
 use std::fmt;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
@@ -128,6 +128,22 @@ impl WikiPageResult {
         Self::new(wiki, page, PageStatus::Fail, message.to_string())
     }
 
+    /// Builds a result from an error, choosing the queue status from its type.
+    ///
+    /// `downcast_ref` looks through `.context(...)` wrappers, so an error keeps
+    /// its classification after a caller adds context.
+    #[must_use]
+    pub fn from_error(wiki: &str, page: &str, error: &anyhow::Error) -> Self {
+        let status = match error.downcast_ref::<ListeriaError>() {
+            Some(ListeriaError::CircuitOpen { .. }) => PageStatus::Deferred,
+            Some(ListeriaError::MaxLag | ListeriaError::NonJsonResponse(_)) => PageStatus::Retry,
+            _ => PageStatus::Fail,
+        };
+        let mut result = Self::new(wiki, page, status, format!("{error:#}"));
+        result.standardize_message();
+        result
+    }
+
     pub const fn runtime(&self) -> Option<Duration> {
         self.duration
     }
@@ -145,34 +161,6 @@ impl WikiPageResult {
     }
 
     pub fn standardize_message(&mut self) {
-        // Circuit-open errors should NOT be marked FAIL: the page itself is
-        // fine, the upstream is just temporarily blocked. Use the DEFERRED
-        // status so the row sits out of the dispatcher queue until cleared
-        // on the next bot startup (PageStatusRepository::clear_deferred).
-        // Matched first so it wins over any of the more specific error
-        // patterns below.
-        if self.message.contains("circuit open") {
-            self.result = PageStatus::Deferred;
-            self.message = "CIRCUIT_OPEN".into();
-            return;
-        }
-        // A wiki that is lagging refuses edits (`maxlag`). The MediaWiki client
-        // has already waited the reported lag and retried, so the page itself
-        // is fine: retry it after a pause rather than leaving it at the back of
-        // the queue, where the transient lag would keep it for hours.
-        if self.message.contains("MAXLAG") {
-            self.result = PageStatus::Retry;
-            self.message = "MAXLAG".into();
-            return;
-        }
-        // The wiki replied with an error page instead of JSON, mostly in short
-        // bursts when it is overloaded. Like `maxlag`, that is no fault of the
-        // page, which would otherwise wait for the whole queue as a FAIL.
-        if self.message.contains(NON_JSON_RESPONSE) {
-            self.result = PageStatus::Retry;
-            self.message = NON_JSON_RESPONSE.into();
-            return;
-        }
         if self
             .message
             .contains("This page is a translation of the page")
@@ -303,36 +291,46 @@ mod tests {
     }
 
     #[test]
-    fn test_standardize_message_maxlag_requests_retry() {
-        let mut result = WikiPageResult::new(
-            "wikidatawiki",
-            "Test",
-            PageStatus::Fail,
-            "Max attempts reached [MAXLAG] after 5 attempts, cumulative maxlag 25".to_string(),
-        );
-
-        result.standardize_message();
-
+    fn test_from_error_maxlag_is_retry() {
+        let error = anyhow::Error::new(ListeriaError::MaxLag);
+        let result = WikiPageResult::from_error("wikidatawiki", "Test", &error);
         assert_eq!(result.result(), PageStatus::Retry);
-        assert_eq!(result.message(), "MAXLAG");
     }
 
     #[test]
-    fn test_standardize_message_non_json_response_requests_retry() {
-        let mut result = WikiPageResult::new(
-            "wikidatawiki",
-            "Test",
-            PageStatus::Fail,
-            format!(
-                "{NON_JSON_RESPONSE}: the MediaWiki API did not reply with JSON \
-                 (expected value at line 1 column 1)"
-            ),
-        );
-
-        result.standardize_message();
-
+    fn test_from_error_non_json_response_is_retry() {
+        let error = anyhow::Error::new(ListeriaError::NonJsonResponse("HTTP 502".to_string()));
+        let result = WikiPageResult::from_error("wikidatawiki", "Test", &error);
         assert_eq!(result.result(), PageStatus::Retry);
-        assert_eq!(result.message(), NON_JSON_RESPONSE);
+        assert!(result.message().contains("HTTP 502"));
+    }
+
+    #[test]
+    fn test_from_error_circuit_open_is_deferred() {
+        let error = anyhow::Error::new(ListeriaError::CircuitOpen {
+            kind: "SPARQL",
+            target: "https://wdqs.example/sparql".to_string(),
+        });
+        let result = WikiPageResult::from_error("enwiki", "Test", &error);
+        assert_eq!(result.result(), PageStatus::Deferred);
+    }
+
+    #[test]
+    fn test_from_error_wrapped_in_context_still_classifies() {
+        let error = anyhow::Error::new(ListeriaError::CircuitOpen {
+            kind: "MW API",
+            target: "enwiki".to_string(),
+        })
+        .context("saving the page");
+        let result = WikiPageResult::from_error("enwiki", "Test", &error);
+        assert_eq!(result.result(), PageStatus::Deferred);
+    }
+
+    #[test]
+    fn test_from_error_plain_error_is_fail() {
+        let error = anyhow::anyhow!("something else");
+        let result = WikiPageResult::from_error("enwiki", "Test", &error);
+        assert_eq!(result.result(), PageStatus::Fail);
     }
 
     #[test]
@@ -446,51 +444,6 @@ mod tests {
         // Translation should be detected first
         assert_eq!(result1.result(), PageStatus::Translation);
         assert_eq!(result1.message(), "This page is a translation");
-    }
-
-    #[test]
-    fn test_standardize_message_circuit_open_becomes_deferred() {
-        // SPARQL circuit-open message — full ListeriaError text
-        let mut result = WikiPageResult::new(
-            "enwiki",
-            "Test",
-            PageStatus::Fail,
-            "SPARQL circuit open — endpoint 'https://wdqs.example/sparql' is temporarily blocked"
-                .to_string(),
-        );
-        result.standardize_message();
-        assert_eq!(result.result(), PageStatus::Deferred);
-        assert_eq!(result.message(), "CIRCUIT_OPEN");
-    }
-
-    #[test]
-    fn test_standardize_message_mw_circuit_open_becomes_deferred() {
-        // MW API circuit-open message — anyhow-formatted from page_operations
-        let mut result = WikiPageResult::new(
-            "enwiki",
-            "Test",
-            PageStatus::Fail,
-            "MW API circuit open for enwiki".to_string(),
-        );
-        result.standardize_message();
-        assert_eq!(result.result(), PageStatus::Deferred);
-        assert_eq!(result.message(), "CIRCUIT_OPEN");
-    }
-
-    #[test]
-    fn test_standardize_message_circuit_open_wins_over_other_patterns() {
-        // Defensive: if a "circuit open" message also contained a timeout
-        // substring, circuit-open should win because the upstream is the
-        // root cause — not a per-page timeout.
-        let mut result = WikiPageResult::new(
-            "enwiki",
-            "Test",
-            PageStatus::Fail,
-            "circuit open after operation timed out".to_string(),
-        );
-        result.standardize_message();
-        assert_eq!(result.result(), PageStatus::Deferred);
-        assert_eq!(result.message(), "CIRCUIT_OPEN");
     }
 
     #[test]

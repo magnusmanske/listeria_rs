@@ -63,12 +63,8 @@ impl ListeriaBotWiki {
                     (Some(h), api)
                 }
                 Err(e) => {
-                    return WikiPageResult::new(
-                        &self.wiki,
-                        page,
-                        PageStatus::Fail,
-                        format!("Could not acquire MW API handle: {e}"),
-                    );
+                    let error = e.context("Could not acquire MW API handle");
+                    return WikiPageResult::from_error(&self.wiki, page, &error);
                 }
             },
             ApiSource::Direct(api) => (None, api.clone()),
@@ -77,12 +73,8 @@ impl ListeriaBotWiki {
             match ListeriaPage::new(self.config.clone(), api, page.to_owned()).await {
                 Ok(p) => p,
                 Err(e) => {
-                    return WikiPageResult::new(
-                        &self.wiki,
-                        page,
-                        PageStatus::Fail,
-                        format!("Could not open/parse page '{page}': {e}"),
-                    );
+                    let error = e.context(format!("Could not open/parse page '{page}'"));
+                    return WikiPageResult::from_error(&self.wiki, page, &error);
                 }
             };
         if let Some(pagestatus_id) = pagestatus_id {

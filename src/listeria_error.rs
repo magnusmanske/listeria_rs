@@ -36,8 +36,14 @@ pub enum ListeriaError {
         max: usize,
     },
 
-    #[error("SPARQL circuit open — endpoint '{0}' is temporarily blocked after repeated failures")]
-    SparqlCircuitOpen(String),
+    #[error("{kind} circuit open for {target}")]
+    CircuitOpen { kind: &'static str, target: String },
+
+    #[error("MAXLAG: the wiki reports replication lag")]
+    MaxLag,
+
+    #[error("NON_JSON_RESPONSE: {0}")]
+    NonJsonResponse(String),
 
     #[error("Unknown SPARQL endpoint '{0}' — it is not configured for this bot")]
     SparqlUnknownEndpoint(String),
@@ -104,5 +110,20 @@ mod tests {
     fn test_error_converts_to_anyhow() {
         let e: anyhow::Error = ListeriaError::SparqlNoItemVariable.into();
         assert!(e.to_string().contains("?item"));
+    }
+
+    #[test]
+    fn test_circuit_open_message_names_kind_and_target() {
+        let e = ListeriaError::CircuitOpen {
+            kind: "MW API",
+            target: "enwiki".to_string(),
+        };
+        assert_eq!(e.to_string(), "MW API circuit open for enwiki");
+    }
+
+    #[test]
+    fn test_non_json_response_message_keeps_detail() {
+        let e = ListeriaError::NonJsonResponse("HTTP 502".to_string());
+        assert_eq!(e.to_string(), "NON_JSON_RESPONSE: HTTP 502");
     }
 }

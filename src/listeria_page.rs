@@ -95,8 +95,7 @@ impl ListeriaPage {
     }
 
     pub async fn run(&mut self) -> Result<(), Box<WikiPageResult>> {
-        self.check_namespace()
-            .map_err(|e| self.fail(&e.to_string()))?;
+        self.check_namespace().map_err(|e| self.fail(&e))?;
         self.elements = PageOperations::load_page(self).await?;
 
         let mut promises = Vec::new();
@@ -107,7 +106,7 @@ impl ListeriaPage {
         // Record the SPARQL server as soon as the query outcome is known,
         // even if entity loading, rendering or another list fails afterwards.
         self.record_sparql_server().await;
-        let _ = result.map_err(|e| self.fail(&e.to_string()))?;
+        let _ = result.map_err(|e| self.fail(&e))?;
         Ok(())
     }
 
@@ -157,11 +156,11 @@ impl ListeriaPage {
         }
     }
 
-    fn fail(&self, message: &str) -> Box<WikiPageResult> {
-        Box::new(WikiPageResult::fail(
+    fn fail(&self, error: &anyhow::Error) -> Box<WikiPageResult> {
+        Box::new(WikiPageResult::from_error(
             self.wiki(),
             self.page_params.page(),
-            message,
+            error,
         ))
     }
 
@@ -228,7 +227,7 @@ impl ListeriaPage {
         let new_wikitext = renderer
             .get_new_wikitext(&old_wikitext, self)
             .await
-            .map_err(|e| self.fail(&e.to_string()))?; // Safe
+            .map_err(|e| self.fail(&e))?;
         if let Some(new_wikitext) = new_wikitext
             && old_wikitext != new_wikitext
         {
@@ -239,7 +238,7 @@ impl ListeriaPage {
                 basetimestamp.as_deref(),
             )
             .await
-            .map_err(|e| self.fail(&e.to_string()))?;
+            .map_err(|e| self.fail(&e))?;
             edited = true;
         }
 
@@ -249,7 +248,7 @@ impl ListeriaPage {
         if self.elements.iter().any(PageElement::wrote_tabbed_data) {
             PageOperations::purge_page(self)
                 .await
-                .map_err(|e| self.fail(&e.to_string()))?;
+                .map_err(|e| self.fail(&e))?;
         }
 
         Ok(edited)

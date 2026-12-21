@@ -121,7 +121,11 @@ impl SparqlResults {
                 endpoint = %endpoint.url(),
                 "SPARQL circuit OPEN; short-circuiting query (audit F5.2)"
             );
-            return Err(ListeriaError::SparqlCircuitOpen(endpoint.url().to_string()).into());
+            return Err(ListeriaError::CircuitOpen {
+                kind: "SPARQL",
+                target: endpoint.url().to_string(),
+            }
+            .into());
         }
 
         let sparql = self.adapted_to(endpoint.url(), sparql);

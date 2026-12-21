@@ -1,4 +1,5 @@
 use crate::circuit_breaker::with_breaker;
+use crate::listeria_error::ListeriaError;
 use crate::listeria_page::ListeriaPage;
 use crate::page_element::PageElement;
 use crate::telemetry;
@@ -45,12 +46,16 @@ fn log_mw_api_retry<E: Display>(retry: &Retry<'_, E>) {
 /// tried again soon (`WikiPageResult::standardize_message`).
 pub const NON_JSON_RESPONSE: &str = "NON_JSON_RESPONSE";
 
-/// Converts a MediaWiki client error, marking a reply that was not JSON:
-/// typically an error page (a 5xx from the CDN or the application servers
-/// while the wiki is overloaded), which is no fault of the page.
+/// Converts a MediaWiki client error into the typed error that the queue's
+/// retry/defer decisions are made from.
 fn mw_api_error(error: MediaWikiError) -> anyhow::Error {
+    if is_maxlag(&error) {
+        return ListeriaError::MaxLag.into();
+    }
     match error {
-        error @ MediaWikiError::NonJsonResponse { .. } => anyhow!("{NON_JSON_RESPONSE}: {error}"),
+        error @ MediaWikiError::NonJsonResponse { .. } => {
+            ListeriaError::NonJsonResponse(error.to_string()).into()
+        }
         other => other.into(),
     }
 }
@@ -60,6 +65,8 @@ fn mw_api_error(error: MediaWikiError) -> anyhow::Error {
 /// `maxlag_retry_attempts` rounds of that, so trying the edit again here only
 /// holds the page for minutes before it is re-queued anyway.
 fn is_maxlag(error: &MediaWikiError) -> bool {
+    // The MediaWiki crate reports `maxlag` only inside a `String` error, so
+    // this substring check is the boundary where it becomes a typed error.
     error.to_string().contains("[MAXLAG]")
 }
 
@@ -87,8 +94,7 @@ impl PageOperations {
                 Some(pe) => pe,
                 None => {
                     again = false;
-                    PageElement::new_just_text(&text, page)
-                        .map_err(|e| Self::fail(page, &e.to_string()))?
+                    PageElement::new_just_text(&text, page).map_err(|e| Self::fail(page, &e))?
                 }
             };
             if again {
@@ -130,7 +136,13 @@ impl PageOperations {
         let breaker = page.page_params().config().mw_api_circuit_breaker(&wiki);
         let result = with_breaker(
             &breaker,
-            || anyhow!("MW API circuit open for {wiki}"),
+            || {
+                ListeriaError::CircuitOpen {
+                    kind: "MW API",
+                    target: wiki.clone(),
+                }
+                .into()
+            },
             || async {
                 mw_api_retry_policy()
                     .run_if(
@@ -148,7 +160,7 @@ impl PageOperations {
             },
         )
         .await
-        .map_err(|e| Self::fail(page, &e.to_string()))?;
+        .map_err(|e| Self::fail(page, &e))?;
         if let Some(error) = result["error"]["code"].as_str() {
             match error {
                 "missingtitle" => {
@@ -179,7 +191,7 @@ impl PageOperations {
         };
         match result["parse"][mode]["*"].as_str() {
             Some(ret) => Ok(ret.to_string()),
-            None => Err(Self::fail(page, &format!("No parse tree for {mode}"))),
+            None => Err(Self::fail(page, &anyhow!("No parse tree for {mode}"))),
         }
     }
 
@@ -217,7 +229,13 @@ impl PageOperations {
         // count against the same wiki budget that the edit POST uses.
         let token = with_breaker(
             &breaker,
-            || anyhow!("MW API circuit open for {wiki}"),
+            || {
+                ListeriaError::CircuitOpen {
+                    kind: "MW API",
+                    target: wiki.clone(),
+                }
+                .into()
+            },
             || async { Self::get_edit_token_with_retries(&mut api).await },
         )
         .await?;
@@ -247,7 +265,13 @@ impl PageOperations {
         // repeat becomes an edit conflict rather than a duplicate edit.
         let j = with_breaker(
             &breaker,
-            || anyhow!("MW API circuit open for {wiki}"),
+            || {
+                ListeriaError::CircuitOpen {
+                    kind: "MW API",
+                    target: wiki.clone(),
+                }
+                .into()
+            },
             || async {
                 mw_api_retry_policy()
                     .run_if(
@@ -385,7 +409,13 @@ impl PageOperations {
         let breaker = page.page_params().config().mw_api_circuit_breaker(&wiki);
         let _ = with_breaker(
             &breaker,
-            || anyhow!("MW API circuit open for {wiki}"),
+            || {
+                ListeriaError::CircuitOpen {
+                    kind: "MW API",
+                    target: wiki.clone(),
+                }
+                .into()
+            },
             || async {
                 mw_api_retry_policy()
                     .run_if(
@@ -406,11 +436,11 @@ impl PageOperations {
         Ok(())
     }
 
-    fn fail(page: &ListeriaPage, message: &str) -> Box<WikiPageResult> {
-        Box::new(WikiPageResult::fail(
+    fn fail(page: &ListeriaPage, error: &anyhow::Error) -> Box<WikiPageResult> {
+        Box::new(WikiPageResult::from_error(
             page.wiki(),
             page.page_params().page(),
-            message,
+            error,
         ))
     }
 }
@@ -444,6 +474,31 @@ mod tests {
     fn test_mw_api_error_keeps_other_errors() {
         let message = mw_api_error(MediaWikiError::String("Login failed".into())).to_string();
         assert_eq!(message, "Login failed");
+    }
+
+    #[test]
+    fn test_mw_api_error_classifies_maxlag() {
+        let error = mw_api_error(MediaWikiError::String(
+            "Max attempts reached [MAXLAG] after 15 attempts".into(),
+        ));
+        assert!(matches!(
+            error.downcast_ref::<ListeriaError>(),
+            Some(ListeriaError::MaxLag)
+        ));
+    }
+
+    #[test]
+    fn test_mw_api_error_classifies_non_json_response() {
+        let error = serde_json::from_str::<serde_json::Value>("<!DOCTYPE html>").unwrap_err();
+        let error = mw_api_error(MediaWikiError::NonJsonResponse {
+            status: wikimisc::mediawiki::reqwest::StatusCode::BAD_GATEWAY,
+            error,
+            body: "<!DOCTYPE html>".to_string(),
+        });
+        assert!(matches!(
+            error.downcast_ref::<ListeriaError>(),
+            Some(ListeriaError::NonJsonResponse(_))
+        ));
     }
 
     #[test]
@@ -512,7 +567,7 @@ mod tests {
     #[tokio::test]
     async fn test_fail_creates_wiki_page_result() {
         let page = create_test_page().await;
-        let result = PageOperations::fail(&page, "Test error message");
+        let result = PageOperations::fail(&page, &anyhow!("Test error message"));
 
         assert_eq!(result.result(), PageStatus::Fail);
         assert!(result.message().contains("Test error message"));
