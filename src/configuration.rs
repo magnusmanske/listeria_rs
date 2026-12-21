@@ -6,13 +6,16 @@
 use crate::adaptive_limiter::AdaptiveLimiter;
 use crate::circuit_breaker::CircuitBreaker;
 use crate::database_pool::DatabasePool;
-use crate::telemetry;
+use crate::secret::Secret;
+use crate::telemetry::{self, TelemetryConfig};
 use crate::webserver::WebserverConfig;
 use crate::wiki::Wiki;
 use anyhow::{Result, anyhow};
 use dashmap::DashMap;
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use std::{fs::File, io::BufReader, path::Path};
@@ -22,7 +25,6 @@ use wikimisc::sparql_endpoint::{
     QLEVER_WIKIDATA_URL, SparqlEndpoint, WDQS_SCHOLARLY_URL, WDQS_URL, WIKIDATA_MAIN_URL,
     WIKIDATA_PREFIXES, WIKIDATA_SCHOLARLY_URL,
 };
-use wikimisc::telemetry::TelemetryConfig;
 use wikimisc::toolforge::db::normalize_dbname;
 use wikimisc::wikibase::EntityTrait;
 use wikimisc::wikibase::entity_container::EntityContainer;
@@ -152,9 +154,39 @@ struct SparqlEndpointSettings {
     max_concurrent: Option<usize>,
 }
 
+/// The `mysql` block of the config.
+#[derive(Debug, Clone, Deserialize)]
+pub struct MysqlConfig {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub password: Secret,
+    pub schema: String,
+    #[serde(default = "default_mysql_max_connections")]
+    pub max_connections: usize,
+}
+
+const DEFAULT_MYSQL_MAX_CONNECTIONS: usize = 8;
+
+const fn default_mysql_max_connections() -> usize {
+    DEFAULT_MYSQL_MAX_CONNECTIONS
+}
+
+/// Wiki API clients. `Debug` prints only their keys: an `Api` stores the
+/// OAuth2 token, and a `Configuration` may be logged as a whole.
+#[derive(Clone, Default)]
+struct ApiMap(HashMap<String, Arc<Api>>);
+
+impl fmt::Debug for ApiMap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let keys: Vec<&String> = self.0.keys().collect();
+        f.debug_tuple("ApiMap").field(&keys).finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Configuration {
-    wb_apis: HashMap<String, Arc<Api>>,
+    wb_apis: ApiMap,
     namespace_blocks: HashMap<String, NamespaceGroup>,
     default_api: String,
     prefer_preferred: bool,
@@ -169,8 +201,8 @@ pub struct Configuration {
     shadow_images_check: Vec<String>,
     default_thumbnail_size: Option<u64>,
     location_regions: Vec<String>,
-    mysql: Option<Value>,
-    oauth2_token: String,
+    mysql: Option<MysqlConfig>,
+    oauth2_token: Secret,
     /// Username of the bot account performing edits. Read from
     /// `wiki_login.user` in the JSON config. Used to filter the page-history
     /// lookup so the `freq=` template parameter only counts the bot's own
@@ -281,7 +313,7 @@ pub struct Configuration {
 impl Default for Configuration {
     fn default() -> Self {
         Self {
-            wb_apis: HashMap::new(),
+            wb_apis: ApiMap::default(),
             namespace_blocks: HashMap::new(),
             default_api: String::new(),
             prefer_preferred: false,
@@ -294,7 +326,7 @@ impl Default for Configuration {
             default_thumbnail_size: None,
             location_regions: Vec::new(),
             mysql: None,
-            oauth2_token: String::new(),
+            oauth2_token: Secret::default(),
             bot_username: String::new(),
             template_start_q: String::new(),
             pattern_string_start: String::new(),
@@ -763,7 +795,7 @@ impl Configuration {
     /// delay) on top.
     pub fn configure_mediawiki_api(&self, api: &mut Api) {
         api.set_user_agent(crate::LISTERIA_USER_AGENT);
-        api.set_oauth2(&self.oauth2_token);
+        api.set_oauth2(self.oauth2_token.expose());
         api.set_max_retry_attempts(self.maxlag_retry_attempts);
     }
 
@@ -786,7 +818,7 @@ impl Configuration {
     }
 
     pub fn oauth2_token(&self) -> &str {
-        &self.oauth2_token
+        self.oauth2_token.expose()
     }
 
     /// Username of the bot account, used to filter page revisions when
@@ -795,11 +827,8 @@ impl Configuration {
         &self.bot_username
     }
 
-    pub fn mysql(&self, key: &str) -> Value {
-        match &self.mysql {
-            Some(mysql) => mysql[key].clone(),
-            None => Value::Null,
-        }
+    pub const fn mysql(&self) -> Option<&MysqlConfig> {
+        self.mysql.as_ref()
     }
 
     pub const fn max_local_cached_entities(&self) -> usize {
@@ -926,7 +955,7 @@ impl Configuration {
 
     pub fn wbapi_login(&mut self, key: &str) -> bool {
         let oauth2_token = self.oauth2_token().to_owned();
-        match self.wb_apis.get_mut(key) {
+        match self.wb_apis.0.get_mut(key) {
             Some(api) => {
                 if let Some(api) = Arc::get_mut(api) {
                     api.set_oauth2(&oauth2_token);
@@ -938,7 +967,7 @@ impl Configuration {
     }
 
     pub fn get_wbapi(&self, key: &str) -> Option<&Arc<Api>> {
-        self.wb_apis.get(key)
+        self.wb_apis.0.get(key)
     }
 
     pub fn get_default_api(&self) -> &str {
@@ -948,6 +977,7 @@ impl Configuration {
     /// Returns the default Wikibase API client.
     pub fn get_default_wbapi(&self) -> Result<&Arc<Api>> {
         self.wb_apis
+            .0
             .get(&self.default_api)
             .ok_or_else(|| anyhow!("No default API set in config file"))
     }
@@ -1064,10 +1094,7 @@ impl Configuration {
     }
 
     async fn new_from_json_wikibase_apis(&mut self, j: &Value) -> Result<()> {
-        self.oauth2_token = j["wiki_login"]["token"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
+        self.oauth2_token = Secret::new(j["wiki_login"]["token"].as_str().unwrap_or_default());
         // Accept both `user` (current config.json) and `username` (more
         // explicit alternative) so existing deployments keep working.
         self.bot_username = j["wiki_login"]["user"]
@@ -1076,7 +1103,10 @@ impl Configuration {
             .unwrap_or_default()
             .to_string();
         if j["mysql"].is_object() {
-            self.mysql = Some(j["mysql"].clone());
+            self.mysql = Some(
+                serde_json::from_value(j["mysql"].clone())
+                    .map_err(|e| anyhow!("Invalid mysql config: {e}"))?,
+            );
         }
 
         if let Some(o) = j["apis"].as_object() {
@@ -1084,7 +1114,7 @@ impl Configuration {
                 if let (name, Some(url)) = (k.as_str(), v.as_str()) {
                     let mut api = Api::new(url).await?;
                     self.configure_mediawiki_api(&mut api);
-                    self.wb_apis.insert(name.to_string(), Arc::new(api));
+                    self.wb_apis.0.insert(name.to_string(), Arc::new(api));
                 }
             }
         }
@@ -1800,20 +1830,67 @@ mod tests {
     // ── mysql accessor ─────────────────────────────────────────────────────
 
     #[test]
-    fn test_mysql_accessor_no_config_returns_null() {
-        let config = Configuration::default();
-        assert!(config.mysql("host").is_null());
+    fn test_mysql_config_absent_is_none() {
+        assert!(Configuration::default().mysql().is_none());
+    }
+
+    #[tokio::test]
+    async fn test_mysql_config_requires_port() {
+        let mut config = Configuration::default();
+        let error = config
+            .new_from_json_wikibase_apis(&serde_json::json!({
+                "mysql": {"host": "localhost", "user": "u", "password": "p", "schema": "s"}
+            }))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("port"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn test_mysql_config_parses() {
+        let mut config = Configuration::default();
+        config
+            .new_from_json_wikibase_apis(&serde_json::json!({
+                "mysql": {
+                    "host": "localhost",
+                    "port": 3306,
+                    "user": "u",
+                    "password": "p",
+                    "schema": "s"
+                }
+            }))
+            .await
+            .unwrap();
+        let mysql = config.mysql().unwrap();
+        assert_eq!(mysql.host, "localhost");
+        assert_eq!(mysql.port, 3306);
+        assert_eq!(mysql.password.expose(), "p");
+        assert_eq!(mysql.max_connections, 8);
     }
 
     #[test]
-    fn test_mysql_accessor_with_config() {
+    fn test_config_debug_redacts_secrets() {
         let config = Configuration {
-            mysql: Some(serde_json::json!({"host": "localhost", "port": 3306})),
+            oauth2_token: Secret::new("oauth-secret"),
+            mysql: Some(MysqlConfig {
+                host: "localhost".to_string(),
+                port: 3306,
+                user: "u".to_string(),
+                password: Secret::new("db-secret"),
+                schema: "s".to_string(),
+                max_connections: 8,
+            }),
+            telemetry: TelemetryConfig {
+                url: Some("https://dash.example/ingest".to_string()),
+                token: Some(Secret::new("telemetry-secret")),
+            },
             ..Default::default()
         };
-        assert_eq!(config.mysql("host").as_str(), Some("localhost"));
-        assert_eq!(config.mysql("port").as_u64(), Some(3306));
-        assert!(config.mysql("missing").is_null());
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("oauth-secret"), "{debug}");
+        assert!(!debug.contains("db-secret"), "{debug}");
+        assert!(!debug.contains("telemetry-secret"), "{debug}");
+        assert!(debug.contains("Secret(<redacted>)"), "{debug}");
     }
 
     // ── pool accessor ──────────────────────────────────────────────────────
@@ -2246,7 +2323,10 @@ mod tests {
             config.telemetry().url.as_deref(),
             Some("https://dash.example/ingest")
         );
-        assert_eq!(config.telemetry().token.as_deref(), Some("secret"));
+        assert_eq!(
+            config.telemetry().token.as_ref().map(Secret::expose),
+            Some("secret")
+        );
     }
 
     #[test]

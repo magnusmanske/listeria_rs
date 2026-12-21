@@ -14,6 +14,7 @@
 //! The protocol itself lives in [`wikimisc::oauth1`].
 
 use crate::LISTERIA_USER_AGENT;
+use crate::secret::Secret;
 use anyhow::{Result, anyhow};
 use serde::Deserialize;
 use serde_json::Value;
@@ -30,23 +31,15 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const TIMEOUT: Duration = Duration::from_secs(25);
 
 /// The tool's OAuth consumer (`webserver.oauth` in the config).
-#[derive(Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub(super) struct OAuthConsumer {
     consumer_key: String,
-    consumer_secret: String,
+    consumer_secret: Secret,
 }
 
 impl OAuthConsumer {
     pub(super) fn secret(&self) -> &str {
-        &self.consumer_secret
-    }
-}
-
-impl std::fmt::Debug for OAuthConsumer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OAuthConsumer")
-            .field("consumer_key", &self.consumer_key)
-            .finish_non_exhaustive()
+        self.consumer_secret.expose()
     }
 }
 
@@ -66,7 +59,7 @@ impl OAuthClient {
             .build()?;
         let consumer = Consumer::new(
             consumer.consumer_key,
-            consumer.consumer_secret,
+            consumer.consumer_secret.expose(),
             LISTERIA_USER_AGENT,
         );
         Ok(Self {
@@ -126,7 +119,7 @@ mod tests {
     fn client() -> OAuthClient {
         OAuthClient::new(OAuthConsumer {
             consumer_key: "key".to_string(),
-            consumer_secret: "secret".to_string(),
+            consumer_secret: Secret::new("secret"),
         })
         .unwrap()
     }
@@ -166,5 +159,10 @@ mod tests {
     fn test_consumer_debug_hides_secret() {
         let consumer = Consumer::new("key", "very-secret", "agent");
         assert!(!format!("{consumer:?}").contains("very-secret"));
+        let config = OAuthConsumer {
+            consumer_key: "key".to_string(),
+            consumer_secret: Secret::new("very-secret"),
+        };
+        assert!(!format!("{config:?}").contains("very-secret"));
     }
 }

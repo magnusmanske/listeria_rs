@@ -7,9 +7,6 @@ use std::time::Duration;
 use wikimisc::mysql_async::Conn;
 use wikimisc::toolforge::pool::CustomPool;
 
-/// Pool size when the config sets no `max_connections`.
-const DEFAULT_MAX_CONNECTIONS: usize = 8;
-
 #[derive(Debug, Clone)]
 pub struct DatabasePool {
     pool: CustomPool,
@@ -19,17 +16,10 @@ pub struct DatabasePool {
 impl DatabasePool {
     /// Creates a new connection pool from configuration settings.
     pub fn new(config: &Configuration) -> Result<Self> {
-        let schema = config
-            .mysql("schema")
-            .as_str()
-            .ok_or_else(|| anyhow!("No schema in config"))?
-            .to_string();
-        let max_connections = config
-            .mysql("max_connections")
-            .as_u64()
-            .and_then(|u| u.try_into().ok())
-            .unwrap_or(DEFAULT_MAX_CONNECTIONS);
-        Self::for_schema(config, &schema, max_connections)
+        let mysql = config
+            .mysql()
+            .ok_or_else(|| anyhow!("No mysql section in config"))?;
+        Self::for_schema(config, &mysql.schema, mysql.max_connections)
     }
 
     /// A pool on another database of the `mysql` server, with the same
@@ -83,33 +73,18 @@ impl DatabasePool {
         schema: &str,
         max_connections: usize,
     ) -> Result<CustomPool> {
-        let host = config
-            .mysql("host")
-            .as_str()
-            .ok_or_else(|| anyhow!("No host in config"))?
-            .to_string();
-        let port = config
-            .mysql("port")
-            .as_u64()
-            .ok_or_else(|| anyhow!("No port in config"))?
-            .try_into()
-            .map_err(|_| anyhow!("Port value out of range"))?;
-        let user = config
-            .mysql("user")
-            .as_str()
-            .ok_or_else(|| anyhow!("No user in config"))?
-            .to_string();
-        let password = config
-            .mysql("password")
-            .as_str()
-            .ok_or_else(|| anyhow!("No password in config"))?
-            .to_string();
-
-        let pool = CustomPool::builder(host, user, password)
-            .port(port)
-            .database(schema)
-            .pool_max(max_connections)
-            .build()?;
+        let mysql = config
+            .mysql()
+            .ok_or_else(|| anyhow!("No mysql section in config"))?;
+        let pool = CustomPool::builder(
+            mysql.host.clone(),
+            mysql.user.clone(),
+            mysql.password.expose(),
+        )
+        .port(mysql.port)
+        .database(schema)
+        .pool_max(max_connections)
+        .build()?;
         Ok(pool)
     }
 }

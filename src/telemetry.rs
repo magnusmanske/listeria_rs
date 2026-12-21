@@ -9,10 +9,20 @@
 //! label by page or wiki.
 
 use crate::configuration::Configuration;
+use crate::secret::Secret;
 use crate::wiki_page_result::PageStatus;
+use serde::Deserialize;
 use std::time::Duration;
 use wikimisc::metrics::{counter, gauge, histogram};
-use wikimisc::telemetry::{self, ExitReason};
+use wikimisc::telemetry::{self as wm_telemetry, ExitReason};
+
+/// Where to push service-dashboard telemetry, from the optional `telemetry`
+/// block (`{"url": …, "token": …}`, both optional).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct TelemetryConfig {
+    pub url: Option<String>,
+    pub token: Option<Secret>,
+}
 
 /// Circuit-breaker kinds, the `kind` label of `listeria_circuit_breaker_trips_total`.
 pub const BREAKER_SPARQL: &str = "sparql";
@@ -23,10 +33,18 @@ pub const BREAKER_MW_API: &str = "mw_api";
 /// the bot runs without it. Without `handle_signals`, the process sends the
 /// final push on SIGTERM or SIGINT itself.
 pub fn install(component: &str, config: &Configuration, handle_signals: bool) {
-    telemetry::install(
+    let settings = config.telemetry();
+    let wm_config = wm_telemetry::TelemetryConfig {
+        url: settings.url.clone(),
+        token: settings
+            .token
+            .as_ref()
+            .map(|token| token.expose().to_string()),
+    };
+    wm_telemetry::install(
         component,
         env!("CARGO_PKG_VERSION"),
-        Some(config.telemetry()),
+        Some(&wm_config),
         handle_signals,
     );
 }
@@ -40,7 +58,7 @@ pub async fn shutdown(result: &anyhow::Result<()>) {
         Ok(()) => ExitReason::Exit,
         Err(_) => ExitReason::Other("stopped with an error (see the log)".to_string()),
     };
-    wikimisc::telemetry::shutdown(reason).await;
+    wm_telemetry::shutdown(reason).await;
 }
 
 /// Records a processed page: `listeria_pages_total{status}` and

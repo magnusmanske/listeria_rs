@@ -101,10 +101,9 @@ impl WebState {
             .webserver()
             .ok_or_else(|| anyhow!("No webserver block in config"))?;
         let bot_schema = config
-            .mysql("schema")
-            .as_str()
-            .ok_or_else(|| anyhow!("No schema in config"))?
-            .to_string();
+            .mysql()
+            .map(|mysql| mysql.schema.clone())
+            .ok_or_else(|| anyhow!("No schema in config"))?;
         let pool = DatabasePool::for_schema(&config, &bot_schema, settings.max_connections)?;
         let dynamic_lists = match &settings.dynamic_lists_schema {
             Some(schema) => Some(DynamicListRepository::new(DatabasePool::for_schema(
