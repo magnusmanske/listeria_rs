@@ -57,7 +57,7 @@ This should not be necessary for an initial test.
 	}
 }
 ```
-On Linux, Listeria can run inside a [Landlock](https://landlock.io/) sandbox that permits only the files and network ports it needs after start-up. The `sandbox` setting is `off`, `best-effort` (the default: apply what the kernel supports and log the result), or `require` (refuse to start unless the sandbox is fully enforced). `LISTERIA_SANDBOX` overrides it. Single-wiki mode may learn its SPARQL endpoint from the wiki's siteinfo after the sandbox is up; if that endpoint is on a port other than 80 or 443, add the port to `sandbox.extra_connect_ports`, for example `{"sandbox": {"mode": "best-effort", "extra_connect_ports": [8081]}}`. On other systems, or on Linux without Landlock, `best-effort` runs unsandboxed and `require` refuses to start.
+On Linux, Listeria can run inside a [Landlock](https://landlock.io/) sandbox that permits only the files and network ports it needs after start-up. The `sandbox` setting is `off`, `best-effort` (the default: apply what the kernel supports and log the result), or `require` (refuse to start unless the sandbox is fully enforced). `LISTERIA_SANDBOX` overrides it. Set it to `off` (or run with `LISTERIA_SANDBOX=off`) if a needed path or port is missing. Single-wiki mode may learn its SPARQL endpoint from the wiki's siteinfo after the sandbox is up; if that endpoint is on a port other than 80 or 443, add the port to `sandbox.extra_connect_ports`, for example `{"sandbox": {"mode": "best-effort", "extra_connect_ports": [8081]}}`. On other systems, or on Linux without Landlock, `best-effort` runs unsandboxed and `require` refuses to start.
 
 # Run Listeria using plain Rust
 ## Setup
