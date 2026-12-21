@@ -31,9 +31,11 @@
 //! database name against `meta_p`, shares connections between the wikis on
 //! one database section, and releases idle ones as the Toolforge
 //! [connection handling policy](https://wikitech.wikimedia.org/wiki/Help:Wiki_Replicas#Connection_handling_policy)
-//! asks. Host names and credentials come from the `toolforge` crate as well:
+//! Host names and credentials come from the `toolforge` crate as well:
 //! the `TOOL_REPLICA_USER` / `TOOL_REPLICA_PASSWORD` environment variables,
-//! or else the tool's `replica.my.cnf`.
+//! or else the tool's `replica.my.cnf`. The credentials are read once at
+//! start-up, before the sandbox is applied, and passed to the pool builder,
+//! so the file need not stay readable afterwards.
 //!
 //! To develop locally, copy `replica.my.cnf` to your machine, add
 //! `local='true'` to its `[client]` section and open SSH tunnels with
@@ -130,13 +132,15 @@ impl ReplicaDb {
 
     /// The connection pool, built on first use.
     async fn replicas(&self) -> Result<&Replicas> {
+        let builder =
+            Replicas::builder(REPLICA_CLUSTER).max_statement_time(self.config.db_query_timeout());
+        let builder = match self.config.replica_credentials() {
+            Some(credentials) => builder.credentials(credentials.clone()),
+            None => builder,
+        };
         let replicas = self
             .replicas
-            .get_or_try_init(|| async {
-                Replicas::builder(REPLICA_CLUSTER)
-                    .max_statement_time(self.config.db_query_timeout())
-                    .build()
-            })
+            .get_or_try_init(|| async move { builder.build() })
             .await?;
         Ok(replicas)
     }

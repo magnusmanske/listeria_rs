@@ -27,6 +27,7 @@ use wikimisc::sparql_endpoint::{
     WIKIDATA_PREFIXES, WIKIDATA_SCHOLARLY_URL,
 };
 use wikimisc::toolforge::db::normalize_dbname;
+use wikimisc::toolforge::{Credentials, Service};
 use wikimisc::wikibase::EntityTrait;
 use wikimisc::wikibase::entity_container::EntityContainer;
 
@@ -185,6 +186,19 @@ impl fmt::Debug for ApiMap {
     }
 }
 
+/// Toolforge replica credentials read before the sandbox, so
+/// `replica.my.cnf` no longer needs to be readable afterwards.
+#[derive(Clone, Default)]
+struct ReplicaCredentials(Option<Credentials>);
+
+impl fmt::Debug for ReplicaCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("ReplicaCredentials")
+            .field(&self.0.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Configuration {
     wb_apis: ApiMap,
@@ -309,6 +323,8 @@ pub struct Configuration {
     telemetry: TelemetryConfig,
     /// The website's settings, from the optional `webserver` block.
     webserver: Option<WebserverConfig>,
+    /// Toolforge replica credentials loaded before the sandbox.
+    replica_credentials: ReplicaCredentials,
 }
 
 impl Default for Configuration {
@@ -372,6 +388,7 @@ impl Default for Configuration {
             feature_flags: FeatureFlags::default(),
             telemetry: TelemetryConfig::default(),
             webserver: None,
+            replica_credentials: ReplicaCredentials::default(),
         }
     }
 }
@@ -421,6 +438,35 @@ impl Configuration {
     pub async fn new_from_file<P: AsRef<Path>>(path: P) -> Result<Self> {
         let j = Self::read_json(path)?;
         Self::new_from_json(j).await
+    }
+
+    /// Reads the Toolforge replica credentials, before the sandbox is applied,
+    /// so `replica.my.cnf` need not stay readable afterwards. Missing
+    /// credentials are not an error here: commands that never touch the Wiki
+    /// Replicas work without them.
+    #[must_use]
+    pub fn load_replica_credentials() -> Option<Credentials> {
+        match Credentials::lookup(Service::Replicas) {
+            Ok(credentials) => Some(credentials),
+            Err(error) => {
+                log::debug!("No Toolforge replica credentials: {error}");
+                None
+            }
+        }
+    }
+
+    /// Uses credentials read before the sandbox; see
+    /// [`Self::load_replica_credentials`].
+    #[must_use]
+    pub fn with_replica_credentials(mut self, credentials: Option<Credentials>) -> Self {
+        self.replica_credentials = ReplicaCredentials(credentials);
+        self
+    }
+
+    /// The Toolforge replica credentials read before the sandbox, if any.
+    #[must_use]
+    pub const fn replica_credentials(&self) -> Option<&Credentials> {
+        self.replica_credentials.0.as_ref()
     }
 
     pub const fn set_max_local_cached_entities(&mut self, max_local_cached_entities: usize) {
@@ -2230,6 +2276,25 @@ mod tests {
     }
 
     // ── consuming builder (with_*) ─────────────────────────────────────────
+
+    #[test]
+    fn test_replica_credentials_are_kept_and_redacted() {
+        let path =
+            std::env::temp_dir().join(format!("listeria_replica_{}.my.cnf", std::process::id()));
+        std::fs::write(&path, "[client]\nuser=u12345\npassword=verysecret\n").unwrap();
+        let credentials = Credentials::from_my_cnf(&path).expect("parse test credentials");
+        let _ = std::fs::remove_file(&path);
+
+        assert!(Configuration::default().replica_credentials().is_none());
+        let config = Configuration::default().with_replica_credentials(Some(credentials));
+        assert_eq!(
+            config.replica_credentials().map(|c| c.user()),
+            Some("u12345")
+        );
+        let debug = format!("{config:?}");
+        assert!(!debug.contains("verysecret"));
+        assert!(!debug.contains("u12345"));
+    }
 
     #[test]
     fn test_with_profiling_returns_updated_config() {

@@ -9,12 +9,12 @@
 //! label by page or wiki.
 
 use crate::configuration::Configuration;
-use crate::sandbox::SandboxStatus;
 use crate::secret::Secret;
 use crate::wiki_page_result::PageStatus;
 use serde::Deserialize;
 use std::time::Duration;
 use wikimisc::metrics::{counter, gauge, histogram};
+use wikimisc::sandbox::SandboxStatus;
 use wikimisc::telemetry::{self as wm_telemetry, ExitReason};
 
 /// Where to push service-dashboard telemetry, from the optional `telemetry`

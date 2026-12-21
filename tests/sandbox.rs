@@ -7,12 +7,12 @@
 
 #![cfg(target_os = "linux")]
 
-use listeria::sandbox::{self, Policy, SandboxStatus};
 use serde_json::{Value, json};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
+use wikimisc::sandbox::{self, Policy, SandboxStatus};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const CHILD_CASE_ENV: &str = "LISTERIA_SANDBOX_TEST_CASE";

@@ -3,16 +3,15 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::{Parser, Subcommand};
 use listeria::{
-    configuration::Configuration,
-    main_commands::MainCommands,
-    sandbox::{self, SandboxMode, SandboxStatus, SandboxSupport},
-    telemetry,
+    configuration::Configuration, main_commands::MainCommands, sandbox as policy_sandbox, telemetry,
 };
 use serde_json::Value;
 use std::sync::Arc;
+use wikimisc::sandbox::{self, SandboxStatus, SandboxSupport};
+use wikimisc::toolforge::Credentials;
 
 #[derive(Parser)]
 #[command(author, version, about, long_about = None)]
@@ -54,53 +53,29 @@ impl Commands {
     }
 
     /// The subcommand as the sandbox sees it.
-    const fn sandbox_command(&self) -> sandbox::Command {
+    const fn sandbox_command(&self) -> policy_sandbox::Command {
         match self {
-            Self::UpdateWikis => sandbox::Command::UpdateWikis,
-            Self::LoadTestEntities => sandbox::Command::LoadTestEntities,
-            Self::Page { .. } => sandbox::Command::Page,
-            Self::Wikidata => sandbox::Command::Wikidata,
-            Self::SingleWiki { .. } => sandbox::Command::SingleWiki,
-            Self::Webserver => sandbox::Command::Webserver,
+            Self::UpdateWikis => policy_sandbox::Command::UpdateWikis,
+            Self::LoadTestEntities => policy_sandbox::Command::LoadTestEntities,
+            Self::Page { .. } => policy_sandbox::Command::Page,
+            Self::Wikidata => policy_sandbox::Command::Wikidata,
+            Self::SingleWiki { .. } => policy_sandbox::Command::SingleWiki,
+            Self::Webserver => policy_sandbox::Command::Webserver,
         }
     }
-}
-
-/// Applies the configured sandbox and returns how far it was enforced.
-fn apply_sandbox(
-    json: &Value,
-    command: &Commands,
-    env: &sandbox::Environment,
-    mode: SandboxMode,
-) -> Result<SandboxStatus> {
-    if mode == SandboxMode::Off {
-        log::info!("Sandbox: off");
-        return Ok(SandboxStatus::NotEnforced);
-    }
-    let policy = sandbox::policy(json, command.sandbox_command(), env);
-    let status = match sandbox::apply(&policy) {
-        Ok(status) => status,
-        Err(error) if mode == SandboxMode::BestEffort => {
-            log::warn!("Sandbox: could not be applied: {error:#}");
-            SandboxStatus::NotEnforced
-        }
-        Err(error) => return Err(error.context("Required sandbox could not be applied")),
-    };
-    log::info!("Sandbox ({mode}): {status}");
-    if mode == SandboxMode::Require && status != SandboxStatus::FullyEnforced {
-        bail!("Sandbox is required but {status}; refusing to start");
-    }
-    Ok(status)
 }
 
 /// Runs the selected command inside the runtime.
 async fn run(
     cli: Args,
     json: Value,
+    replica_credentials: Option<Credentials>,
     sandbox_support: SandboxSupport,
     sandbox_status: SandboxStatus,
 ) -> Result<()> {
-    let config = Configuration::new_from_json(json).await?;
+    let config = Configuration::new_from_json(json)
+        .await?
+        .with_replica_credentials(replica_credentials);
 
     let config = match cli.cmd.service_component() {
         Some(component) => {
@@ -137,20 +112,30 @@ fn main() -> Result<()> {
     // (e.g. `RUST_LOG=listeria=debug`), else `info`.
     wikimisc::logging::init();
     let sandbox_support = sandbox::status();
-    log::info!("{sandbox_support}");
     let cli = Args::parse();
 
     let json = Configuration::read_json(&cli.config)?;
+    let replica_credentials = Configuration::load_replica_credentials();
 
-    let env = sandbox::Environment::from_process();
+    let env = policy_sandbox::Environment::from_process();
     let env_override = std::env::var("LISTERIA_SANDBOX").ok();
-    let mode = sandbox::mode_from(&json, env_override.as_deref());
-    let sandbox_status = apply_sandbox(&json, &cli.cmd, &env, mode)?;
+    let mode = sandbox::mode_from(
+        policy_sandbox::configured_mode(&json),
+        env_override.as_deref(),
+    );
+    let policy = policy_sandbox::policy(&json, cli.cmd.sandbox_command(), &env);
+    let sandbox_status = sandbox::enforce(mode, &policy)?;
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let task = runtime.spawn(run(cli, json, sandbox_support, sandbox_status));
+    let task = runtime.spawn(run(
+        cli,
+        json,
+        replica_credentials,
+        sandbox_support,
+        sandbox_status,
+    ));
     match runtime.block_on(task) {
         Ok(result) => result,
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),

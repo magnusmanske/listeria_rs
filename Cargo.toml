@@ -24,6 +24,7 @@ wikimisc = { git = "https://github.com/magnusmanske/wikimisc", features = [
 	"labels",
 	"logging",
 	"retry",
+	"sandbox",
 	"seppuku",
 	"server",
 	"site-matrix",
@@ -52,9 +53,6 @@ tower-http = { version = "0.7", features = ["full"] }
 tracing = "0.1"
 # OAuth 1.0a signatures and the website's signed login cookie
 base64 = "0.23"
-
-[target.'cfg(target_os = "linux")'.dependencies]
-landlock = "0.4.8"
 
 [dev-dependencies]
 # `test-util` for tests on a paused clock
