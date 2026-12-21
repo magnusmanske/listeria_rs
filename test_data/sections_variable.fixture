@@ -1,0 +1,58 @@
+$$$$ API
+
+https://en.wikipedia.org/w/api.php
+
+$$$$ PAGETITLE
+
+Irrelevant
+
+$$$$ WIKITEXT
+
+{{Wikidata list
+|sparql=SELECT ?item ?city { VALUES (?item ?city) { (wd:Q142 "Paris") (wd:Q80 "Berlin") (wd:Q29 "Madrid") (wd:Q937 "Berlin") (wd:Q183 "Paris") } }
+|columns=label,?city:city
+|section=?city
+|sort=?city,label
+}}
+{{Wikidata list end}}
+
+$$$$ EXPECTED
+
+== Berlin ==
+{| class='wikitable sortable'
+! label
+! city
+|-
+| [[Albert Einstein]]
+| Berlin
+|-
+| [[Tim Berners-Lee]]
+| Berlin
+|}
+
+
+== Paris ==
+{| class='wikitable sortable'
+! label
+! city
+|-
+| [[France]]
+| Paris
+|-
+| [[Germany]]
+| Paris
+|}
+
+
+== Misc ==
+{| class='wikitable sortable'
+! label
+! city
+|-
+| [[Spain]]
+| Madrid
+|}
+
+$$$$ SPARQL_RESULTS
+
+{"head":{"vars":["item","city"]},"results":{"bindings":[{"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q142"},"city":{"type":"literal","value":"Paris"}},{"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q80"},"city":{"type":"literal","value":"Berlin"}},{"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q29"},"city":{"type":"literal","value":"Madrid"}},{"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q937"},"city":{"type":"literal","value":"Berlin"}},{"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q183"},"city":{"type":"literal","value":"Paris"}}]}}

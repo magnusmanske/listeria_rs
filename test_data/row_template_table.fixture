@@ -1,0 +1,37 @@
+$$$$ API
+
+https://en.wikipedia.org/w/api.php
+
+$$$$ PAGETITLE
+
+Irrelevant
+
+$$$$ WIKITEXT
+
+{{Wikidata list
+|sparql=SELECT ?item { VALUES ?item { wd:Q80 wd:Q937 } }
+|columns=label:name,P31:type
+|row_template=some row
+}}
+{{Wikidata list end}}
+
+$$$$ EXPECTED
+
+{| class='wikitable sortable'
+! name
+! type
+|-
+{{some row
+| label = [[Tim Berners-Lee]]
+| p31 = [[human]]
+}}
+|-
+{{some row
+| label = [[Albert Einstein]]
+| p31 = [[human]]
+}}
+|}
+
+$$$$ SPARQL_RESULTS
+
+{"head":{"vars":["item"]},"results":{"bindings":[{"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q80"}},{"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q937"}}]}}

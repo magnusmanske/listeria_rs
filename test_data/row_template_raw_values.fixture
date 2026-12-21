@@ -1,0 +1,35 @@
+$$$$ API
+
+https://en.wikipedia.org/w/api.php
+
+$$$$ PAGETITLE
+
+Irrelevant
+
+$$$$ WIKITEXT
+
+{{Wikidata list
+|sparql=SELECT ?item ?image { VALUES ?item { wd:Q1 } }
+|columns=item,?image:image
+|row_template=some row
+|raw_values=yes
+}}
+{{Wikidata list end}}
+
+$$$$ EXPECTED
+
+{| class='wikitable sortable'
+! item
+! image
+|-
+{{some row
+| item = [[:d:Q1|Q1]]
+| item_raw = Q1
+| image = [[File:Biblioteca Municipal Jesus Delgado Valhondo.jpg|center|128px]]
+| image_raw = File:Biblioteca Municipal Jesus Delgado Valhondo.jpg
+}}
+|}
+
+$$$$ SPARQL_RESULTS
+
+{"head":{"vars":["item","image"]},"results":{"bindings":[{"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q1"},"image":{"type":"uri","value":"http://commons.wikimedia.org/wiki/Special:FilePath/Biblioteca%20Municipal%20Jesus%20Delgado%20Valhondo.jpg"}}]}}

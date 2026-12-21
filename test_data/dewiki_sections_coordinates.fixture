@@ -1,0 +1,24 @@
+$$$$ API
+
+https://de.wikipedia.org/w/api.php
+
+$$$$ PAGETITLE
+
+Irrelevant
+
+$$$$ WIKITEXT
+
+{{Wikidata list
+|sparql=SELECT ?item { VALUES ?item { wd:Q183 wd:Q350 } }
+|columns=label,P625
+|section=P31
+}}
+{{Wikidata list end}}
+
+$$$$ EXPECTED_PART
+
+name=Q350
+
+$$$$ SPARQL_RESULTS
+
+{"head":{"vars":["item"]},"results":{"bindings":[{"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q183"}},{"item":{"type":"uri","value":"http://www.wikidata.org/entity/Q350"}}]}}
