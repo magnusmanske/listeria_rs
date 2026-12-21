@@ -101,7 +101,7 @@ struct QleverCandidate {
 }
 
 impl ListeriaList {
-    pub async fn new(template: Template, page_params: Arc<PageParams>) -> Result<Self> {
+    pub fn new(template: Template, page_params: Arc<PageParams>) -> Result<Self> {
         let wb_api = page_params.wb_api();
         let mut template = template;
         template.fix_values();
@@ -111,23 +111,24 @@ impl ListeriaList {
             page_params.page(),
             page_params.config().profiling(),
         );
+        let ecw = EntityContainerWrapper::new(page_params.config().max_concurrent_entry_queries())?
+            .with_shared_semaphore(page_params.config().entity_load_semaphore())
+            .with_circuit_breaker(
+                page_params
+                    .config()
+                    .mw_api_circuit_breaker(crate::configuration::MW_API_ENTITIES_KEY),
+            );
+        let language = page_params.language().to_string();
         Ok(Self {
-            page_params: page_params.clone(),
+            page_params,
             template,
             columns: Vec::new(),
             params: TemplateParams::new(),
             sparql_table: Arc::new(SparqlTableVec::new()),
-            ecw: EntityContainerWrapper::new(page_params.config().max_concurrent_entry_queries())
-                .await?
-                .with_shared_semaphore(page_params.config().entity_load_semaphore())
-                .with_circuit_breaker(
-                    page_params
-                        .config()
-                        .mw_api_circuit_breaker(crate::configuration::MW_API_ENTITIES_KEY),
-                ),
+            ecw,
             state: ProcessingState::default(),
             wb_api,
-            language: page_params.language().to_string(),
+            language,
             profiler,
             migration: None,
             sparql_server_note: None,
@@ -181,8 +182,8 @@ impl ListeriaList {
         Ok(())
     }
 
-    pub async fn external_id_url(&self, prop: &str, id: &str) -> Option<String> {
-        self.ecw.external_id_url(prop, id).await
+    pub fn external_id_url(&self, prop: &str, id: &str) -> Option<String> {
+        self.ecw.external_id_url(prop, id)
     }
 
     pub const fn results(&self) -> &Vec<ResultRow> {
@@ -270,8 +271,7 @@ impl ListeriaList {
 
         self.params = TemplateParams::new_from_params(&self.template, self.page_params.config());
         if let Some(s) = self.template.get_value("links") {
-            self.params
-                .set_links(LinksType::new_from_string(s.to_string()));
+            self.params.set_links(LinksType::new_from_string(&s));
         }
         if let Some(l) = self.template.get_value("language") {
             self.language = l.to_lowercase();
@@ -766,7 +766,7 @@ impl ListeriaList {
     /// `Red`, `Text` and `Reasonator` only consult the entity cache when an
     /// `Entity` part has `try_localize=true`, which Item/Field/Number columns
     /// never produce. They therefore do not force a load on their own.
-    fn needs_entity_loading(columns: &[Column], links: &LinksType) -> bool {
+    fn needs_entity_loading(columns: &[Column], links: LinksType) -> bool {
         let needs_for_columns = columns.iter().any(|c| {
             !matches!(
                 c.obj(),
@@ -781,7 +781,7 @@ impl ListeriaList {
     }
 
     pub async fn load_entities(&mut self) -> Result<()> {
-        if !Self::needs_entity_loading(&self.columns, self.params.links()) {
+        if !Self::needs_entity_loading(&self.columns, *self.params.links()) {
             return Ok(());
         }
 
@@ -797,16 +797,16 @@ impl ListeriaList {
         }
         self.ecw.load_entities(&self.wb_api, &ids).await?;
 
-        self.label_columns().await;
+        self.label_columns();
 
         Ok(())
     }
 
-    async fn label_columns(&mut self) {
+    fn label_columns(&mut self) {
         let mut columns = Vec::with_capacity(self.columns.len());
         for c in &self.columns {
             let mut c = c.clone();
-            c.generate_label(self).await;
+            c.generate_label(self);
             columns.push(c);
         }
         self.columns = columns;
@@ -928,8 +928,8 @@ impl ListeriaList {
         self.params.links()
     }
 
-    pub async fn get_entity(&self, entity_id: &str) -> Option<EntityEntry> {
-        self.ecw.get_entity(entity_id).await
+    pub fn get_entity(&self, entity_id: &str) -> Option<EntityEntry> {
+        self.ecw.get_entity(entity_id)
     }
 
     pub const fn get_row_template(&self) -> &Option<String> {
@@ -940,10 +940,10 @@ impl ListeriaList {
         self.params.references()
     }
 
-    async fn gather_items_for_property(&mut self, prop: &str) -> Result<Vec<String>> {
+    fn gather_items_for_property(&mut self, prop: &str) -> Vec<String> {
         let mut entities_to_load = Vec::new();
         for row in self.state.results.iter() {
-            let Some(entity) = self.ecw.get_entity(row.entity_id()).await else {
+            let Some(entity) = self.ecw.get_entity(row.entity_id()) else {
                 continue;
             };
             for statement in self.get_filtered_claims(&entity, prop) {
@@ -958,35 +958,35 @@ impl ListeriaList {
                 }
             }
         }
-        Ok(entities_to_load)
+        entities_to_load
     }
 
-    async fn gather_items_section(&mut self) -> Result<Vec<String>> {
+    fn gather_items_section(&mut self) -> Vec<String> {
         let prop = match self.params.section() {
-            SectionType::Property(p) => p.to_string(),
+            SectionType::Property(p) => p.clone(),
             // SPARQL variable sections read their value straight from the
             // result row, so nothing extra needs loading from Wikidata.
-            SectionType::SparqlVariable(_v) => return Ok(Vec::new()),
-            SectionType::None => return Ok(Vec::new()),
+            SectionType::SparqlVariable(_v) => return Vec::new(),
+            SectionType::None => return Vec::new(),
         };
-        self.gather_items_for_property(&prop).await
+        self.gather_items_for_property(&prop)
     }
 
-    async fn gather_items_sort(&mut self) -> Result<Vec<String>> {
+    fn gather_items_sort(&mut self) -> Vec<String> {
         let props: Vec<String> = self
             .params
             .sort()
             .iter()
             .filter_map(|mode| match mode {
-                SortMode::Property(prop) => Some(prop.to_string()),
+                SortMode::Property(prop) => Some(prop.clone()),
                 _ => None,
             })
             .collect();
         let mut ret = Vec::new();
         for prop in props {
-            ret.extend(self.gather_items_for_property(&prop).await?);
+            ret.extend(self.gather_items_for_property(&prop));
         }
-        Ok(ret)
+        ret
     }
 
     async fn gather_and_load_items(&mut self) -> Result<()> {
@@ -1000,7 +1000,7 @@ impl ListeriaList {
             }
         }
         entities_to_load.extend(self.params.sort().iter().filter_map(|mode| match mode {
-            SortMode::Property(prop) => Some(prop.to_string()),
+            SortMode::Property(prop) => Some(prop.clone()),
             _ => None,
         }));
 
@@ -1028,8 +1028,8 @@ impl ListeriaList {
             log::warn!("Could not load sub-entities, some cells may show bare QIDs: {e}");
         }
 
-        entities_to_load = self.gather_items_sort().await?;
-        let mut v2 = self.gather_items_section().await?;
+        entities_to_load = self.gather_items_sort();
+        let mut v2 = self.gather_items_section();
         entities_to_load.append(&mut v2);
         match self
             .ecw
@@ -1076,16 +1076,13 @@ impl ListeriaList {
         self.params.footer_template()
     }
 
-    pub async fn get_label_with_fallback(&self, entity_id: &str) -> String {
+    pub fn get_label_with_fallback(&self, entity_id: &str) -> String {
         self.ecw
             .get_entity_label_with_fallback(entity_id, self.language())
-            .await
     }
 
-    pub async fn get_label_with_fallback_lang(&self, entity_id: &str, language: &str) -> String {
-        self.ecw
-            .get_entity_label_with_fallback(entity_id, language)
-            .await
+    pub fn get_label_with_fallback_lang(&self, entity_id: &str, language: &str) -> String {
+        self.ecw.get_entity_label_with_fallback(entity_id, language)
     }
 
     pub fn is_main_wikibase_wiki(&self) -> bool {
@@ -1109,13 +1106,13 @@ impl ListeriaList {
         format!("{prefix}{entity_id}")
     }
 
-    pub async fn get_item_link_with_fallback(&self, entity_id: &str) -> String {
+    pub fn get_item_link_with_fallback(&self, entity_id: &str) -> String {
         let quotes = if self.is_main_wikibase_wiki() {
             ""
         } else {
             "''"
         };
-        let label = self.get_label_with_fallback(entity_id).await;
+        let label = self.get_label_with_fallback(entity_id);
         let label_part = if self.is_main_wikibase_wiki() && entity_id == label {
             String::new()
         } else {
@@ -1158,10 +1155,9 @@ impl ListeriaList {
         ret
     }
 
-    pub async fn entity_to_local_link(&self, item: &str) -> Option<ResultCellPart> {
+    pub fn entity_to_local_link(&self, item: &str) -> Option<ResultCellPart> {
         self.ecw
             .entity_to_local_link(item, self.wiki(), &self.language)
-            .await
     }
 
     pub fn default_language(&self) -> String {
@@ -1319,19 +1315,19 @@ impl crate::render_context::RenderContext for ListeriaList {
         &self,
         entity_id: &str,
     ) -> Option<crate::entity_container_wrapper::EntityEntry> {
-        ListeriaList::get_entity(self, entity_id).await
+        ListeriaList::get_entity(self, entity_id)
     }
 
     async fn get_item_link_with_fallback(&self, entity_id: &str) -> String {
-        ListeriaList::get_item_link_with_fallback(self, entity_id).await
+        ListeriaList::get_item_link_with_fallback(self, entity_id)
     }
 
     async fn get_label_with_fallback_lang(&self, entity_id: &str, language: &str) -> String {
-        ListeriaList::get_label_with_fallback_lang(self, entity_id, language).await
+        ListeriaList::get_label_with_fallback_lang(self, entity_id, language)
     }
 
     async fn external_id_url(&self, prop: &str, id: &str) -> Option<String> {
-        ListeriaList::external_id_url(self, prop, id).await
+        ListeriaList::external_id_url(self, prop, id)
     }
 }
 
@@ -1431,7 +1427,7 @@ mod tests {
     fn test_needs_entity_loading_item_only_with_all_links_is_false() {
         // Baseline: pure Item/Number/Field columns + default links → no load.
         let cols = vec![col("number"), col("item")];
-        assert!(!ListeriaList::needs_entity_loading(&cols, &LinksType::All));
+        assert!(!ListeriaList::needs_entity_loading(&cols, LinksType::All));
     }
 
     #[test]
@@ -1439,7 +1435,7 @@ mod tests {
         // Bug fix: links=Local needs the entity cache to evaluate the
         // sitelink filter, even when no column reads entity data.
         let cols = vec![col("item")];
-        assert!(ListeriaList::needs_entity_loading(&cols, &LinksType::Local));
+        assert!(ListeriaList::needs_entity_loading(&cols, LinksType::Local));
     }
 
     #[test]
@@ -1448,7 +1444,7 @@ mod tests {
         let cols = vec![col("item")];
         assert!(ListeriaList::needs_entity_loading(
             &cols,
-            &LinksType::RedOnly
+            LinksType::RedOnly
         ));
     }
 
@@ -1457,20 +1453,20 @@ mod tests {
         // `Red` only colours existing Entity parts; with Item-only columns
         // there is nothing to colour, so no entity load is required.
         let cols = vec![col("item")];
-        assert!(!ListeriaList::needs_entity_loading(&cols, &LinksType::Red));
+        assert!(!ListeriaList::needs_entity_loading(&cols, LinksType::Red));
     }
 
     #[test]
     fn test_needs_entity_loading_label_column_loads_regardless_of_links() {
         let cols = vec![col("label")];
-        assert!(ListeriaList::needs_entity_loading(&cols, &LinksType::All));
-        assert!(ListeriaList::needs_entity_loading(&cols, &LinksType::Text));
+        assert!(ListeriaList::needs_entity_loading(&cols, LinksType::All));
+        assert!(ListeriaList::needs_entity_loading(&cols, LinksType::Text));
     }
 
     #[test]
     fn test_needs_entity_loading_property_column_loads_regardless_of_links() {
         let cols = vec![col("P31")];
-        assert!(ListeriaList::needs_entity_loading(&cols, &LinksType::All));
+        assert!(ListeriaList::needs_entity_loading(&cols, LinksType::All));
     }
 
     #[test]
@@ -1478,11 +1474,11 @@ mod tests {
         // A file name from the SPARQL result needs no entity data; one from a
         // property does.
         let field = vec![col("file/?image")];
-        assert!(!ListeriaList::needs_entity_loading(&field, &LinksType::All));
+        assert!(!ListeriaList::needs_entity_loading(&field, LinksType::All));
         let property = vec![col("file/P18")];
         assert!(ListeriaList::needs_entity_loading(
             &property,
-            &LinksType::All
+            LinksType::All
         ));
     }
 
@@ -1491,7 +1487,7 @@ mod tests {
         // Edge case: no columns at all but links=Local still needs the cache
         // to make a row-keep decision in use_local_links.
         let cols: Vec<Column> = Vec::new();
-        assert!(ListeriaList::needs_entity_loading(&cols, &LinksType::Local));
+        assert!(ListeriaList::needs_entity_loading(&cols, LinksType::Local));
     }
 
     // --- SPARQL endpoint selection ---
@@ -1546,7 +1542,7 @@ mod tests {
                 "Wikidata list|columns=item|sparql={query}{extra_params}"
             ))
             .unwrap();
-            let mut list = ListeriaList::new(template, page_params).await.unwrap();
+            let mut list = ListeriaList::new(template, page_params).unwrap();
             list.process_template().unwrap();
             list
         }

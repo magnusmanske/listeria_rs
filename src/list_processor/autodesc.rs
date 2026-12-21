@@ -9,14 +9,14 @@ impl super::ListProcessor {
     pub async fn fill_autodesc(list: &mut ListeriaList) -> Result<()> {
         // Two-phase: gather descriptions without holding &mut, then write them back.
         let autodescs = Self::fill_autodesc_gather_descriptions(list).await?;
-        Self::fill_autodesc_set_descriptions(list, autodescs)?;
+        Self::fill_autodesc_set_descriptions(list, &autodescs);
         Ok(())
     }
 
     fn fill_autodesc_set_descriptions(
         list: &mut ListeriaList,
-        autodescs: HashMap<String, String>,
-    ) -> Result<()> {
+        autodescs: &HashMap<String, String>,
+    ) {
         for row in list.results_mut().iter_mut() {
             for cell in row.cells_mut() {
                 for part_with_reference in cell.parts_mut() {
@@ -28,7 +28,6 @@ impl super::ListProcessor {
                 }
             }
         }
-        Ok(())
     }
 
     async fn fill_autodesc_gather_descriptions(
@@ -62,7 +61,7 @@ impl super::ListProcessor {
         list.ecw().load_entities(list.wb_api(), &entity_ids).await?;
         let mut autodescs = HashMap::new();
         for entity_id in entity_ids {
-            if let Some(entity) = list.ecw().get_entity(&entity_id).await
+            if let Some(entity) = list.ecw().get_entity(&entity_id)
                 && let Ok(desc) = list.get_autodesc_description(&entity).await
             {
                 autodescs.insert(entity_id, desc);
@@ -95,9 +94,7 @@ mod tests {
             "columns=item|sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }}",
         )
         .unwrap();
-        crate::listeria_list::ListeriaList::new(template, page_params)
-            .await
-            .unwrap()
+        crate::listeria_list::ListeriaList::new(template, page_params).unwrap()
     }
 
     fn make_autodesc_cell(entity_id: &str) -> ResultCell {
@@ -166,7 +163,7 @@ mod tests {
         let mut autodescs = HashMap::new();
         autodescs.insert("Q42".to_string(), "a famous person".to_string());
 
-        ListProcessor::fill_autodesc_set_descriptions(&mut list, autodescs).unwrap();
+        ListProcessor::fill_autodesc_set_descriptions(&mut list, &autodescs);
 
         let part = &list.results()[0].cells()[0].parts()[0];
         match part.part() {
@@ -190,7 +187,7 @@ mod tests {
         let mut autodescs = HashMap::new();
         autodescs.insert("Q99".to_string(), "unrelated".to_string());
 
-        ListProcessor::fill_autodesc_set_descriptions(&mut list, autodescs).unwrap();
+        ListProcessor::fill_autodesc_set_descriptions(&mut list, &autodescs);
 
         // Row must still be there (function must not panic or drop rows)
         assert_eq!(list.results().len(), 1);
@@ -200,8 +197,7 @@ mod tests {
     #[tokio::test]
     async fn test_fill_autodesc_set_descriptions_empty_list_ok() {
         let mut list = make_list().await;
-        let result = ListProcessor::fill_autodesc_set_descriptions(&mut list, HashMap::new());
-        assert!(result.is_ok());
+        ListProcessor::fill_autodesc_set_descriptions(&mut list, &HashMap::new());
     }
 
     #[tokio::test]
@@ -221,7 +217,7 @@ mod tests {
         let mut autodescs = HashMap::new();
         autodescs.insert("Q1".to_string(), "should not appear".to_string());
 
-        ListProcessor::fill_autodesc_set_descriptions(&mut list, autodescs).unwrap();
+        ListProcessor::fill_autodesc_set_descriptions(&mut list, &autodescs);
 
         // The Text part must remain unchanged
         assert!(matches!(

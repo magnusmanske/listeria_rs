@@ -83,13 +83,9 @@ impl Renderer for RendererTabbedData {
                 None => return Err(anyhow!("Can't split start template")),
             };
 
-            let append = if end_template.is_empty() {
-                rest
-            } else {
-                after.to_string()
-            };
+            let append = if end_template.is_empty() { rest } else { after };
 
-            let start_template = RendererTabbedData::process_template_marker(&start_template)?;
+            let start_template = RendererTabbedData::process_template_marker(&start_template);
             let new_wikitext =
                 RendererTabbedData::build_new_wikitext(&before, &start_template, &append);
 
@@ -144,41 +140,39 @@ impl RendererTabbedData {
 
     fn extract_template_parts(wikitext: &str) -> Result<(String, String, String, String)> {
         if let Some(caps) = RE_TEMPLATE_START_WITH_END.captures(wikitext) {
-            return Ok(Self::get_wikitext_captures(caps));
+            return Ok(Self::get_wikitext_captures(&caps));
         }
         if let Some(caps) = RE_TEMPLATE_START_NO_END.captures(wikitext) {
-            return Ok(Self::get_wikitext_captures(caps));
+            return Ok(Self::get_wikitext_captures(&caps));
         }
         Err(anyhow!("No template/end template found"))
     }
 
-    fn process_template_marker(start_template: &str) -> Result<String> {
+    fn process_template_marker(start_template: &str) -> String {
         // Remove tabbed data marker
         let start_template = RE_TABBED_DATA_MARKER.replace(start_template, "");
 
         // Add tabbed data marker
-        let processed = start_template[0..start_template.len() - 2]
-            .trim()
-            .to_string()
-            + "\n|tabbed_data=1}}";
-
-        Ok(processed)
+        format!(
+            "{}\n|tabbed_data=1}}}}",
+            start_template[0..start_template.len() - 2].trim()
+        )
     }
 
     fn build_new_wikitext(before: &str, start_template: &str, append: &str) -> String {
-        before.to_owned() + start_template + "\n" + append.trim()
+        format!("{before}{start_template}\n{}", append.trim())
     }
 
     #[must_use]
     pub fn tabbed_data_page_name(&self, list: &impl RenderContext) -> Option<String> {
-        let ret = "Data:Listeria/".to_string() + list.wiki() + "/" + list.page_title() + ".tab";
+        let ret = format!("Data:Listeria/{}/{}.tab", list.wiki(), list.page_title());
         if ret.len() > 250 {
             return None; // Page title too long
         }
         Some(ret)
     }
 
-    fn get_wikitext_captures(caps: regex::Captures<'_>) -> (String, String, String, String) {
+    fn get_wikitext_captures(caps: &regex::Captures<'_>) -> (String, String, String, String) {
         (
             caps.get(1)
                 .map(|m| m.as_str().to_string())
@@ -203,7 +197,7 @@ impl RendererTabbedData {
     ) -> Result<bool> {
         let data_page = self
             .tabbed_data_page_name(list)
-            .ok_or(anyhow!("Data page name too long"))?;
+            .ok_or_else(|| anyhow!("Data page name too long"))?;
         let text = tokio::task::spawn_blocking(move || ::serde_json::to_string(&tabbed_data_json))
             .await
             .map_err(|e| anyhow!("spawn_blocking join error: {e}"))??;
@@ -397,7 +391,7 @@ mod tests {
         let re = Regex::new(pattern).unwrap();
         let caps = re.captures(text).unwrap();
 
-        let (before, blob, end_template, after) = RendererTabbedData::get_wikitext_captures(caps);
+        let (before, blob, end_template, after) = RendererTabbedData::get_wikitext_captures(&caps);
         assert_eq!(before, "prefix");
         assert_eq!(blob, "{{Wikidata list|p=v}}");
         assert_eq!(end_template, "{{Wikidata list end}}");
@@ -411,7 +405,7 @@ mod tests {
         let re = Regex::new(pattern).unwrap();
         let caps = re.captures(text).unwrap();
 
-        let (before, blob, end_template, after) = RendererTabbedData::get_wikitext_captures(caps);
+        let (before, blob, end_template, after) = RendererTabbedData::get_wikitext_captures(&caps);
         assert_eq!(before, "");
         assert_eq!(blob, "{{Wikidata list}}");
         assert_eq!(end_template, "");
@@ -500,8 +494,7 @@ mod tests {
 
     #[test]
     fn test_process_template_marker_adds_tabbed_data() {
-        let result =
-            RendererTabbedData::process_template_marker("{{Wikidata list|columns=label}}").unwrap();
+        let result = RendererTabbedData::process_template_marker("{{Wikidata list|columns=label}}");
         assert!(result.contains("tabbed_data=1"));
         assert!(result.ends_with("}}"));
     }
@@ -510,8 +503,7 @@ mod tests {
     fn test_process_template_marker_removes_existing_and_readds() {
         let result = RendererTabbedData::process_template_marker(
             "{{Wikidata list|columns=label| tabbed_data=old}}",
-        )
-        .unwrap();
+        );
         assert!(result.contains("tabbed_data=1"));
         assert!(!result.contains("old"));
     }
@@ -520,8 +512,7 @@ mod tests {
     fn test_process_template_marker_preserves_other_params() {
         let result = RendererTabbedData::process_template_marker(
             "{{Wikidata list|columns=label|sparql=SELECT}}",
-        )
-        .unwrap();
+        );
         assert!(result.contains("columns=label"));
         assert!(result.contains("sparql=SELECT"));
         assert!(result.contains("tabbed_data=1"));
@@ -563,9 +554,7 @@ mod tests {
             "columns=item|sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }}",
         )
         .unwrap();
-        let list = crate::listeria_list::ListeriaList::new(template, page_params)
-            .await
-            .unwrap();
+        let list = crate::listeria_list::ListeriaList::new(template, page_params).unwrap();
         let renderer = RendererTabbedData::new();
         let name = renderer.tabbed_data_page_name(&list).unwrap();
         assert!(

@@ -22,7 +22,7 @@ impl DatabasePool {
         let schema = config
             .mysql("schema")
             .as_str()
-            .ok_or(anyhow!("No schema in config"))?
+            .ok_or_else(|| anyhow!("No schema in config"))?
             .to_string();
         let max_connections = config
             .mysql("max_connections")
@@ -86,23 +86,23 @@ impl DatabasePool {
         let host = config
             .mysql("host")
             .as_str()
-            .ok_or(anyhow!("No host in config"))?
+            .ok_or_else(|| anyhow!("No host in config"))?
             .to_string();
         let port = config
             .mysql("port")
             .as_u64()
-            .ok_or(anyhow!("No port in config"))?
+            .ok_or_else(|| anyhow!("No port in config"))?
             .try_into()
             .map_err(|_| anyhow!("Port value out of range"))?;
         let user = config
             .mysql("user")
             .as_str()
-            .ok_or(anyhow!("No user in config"))?
+            .ok_or_else(|| anyhow!("No user in config"))?
             .to_string();
         let password = config
             .mysql("password")
             .as_str()
-            .ok_or(anyhow!("No password in config"))?
+            .ok_or_else(|| anyhow!("No password in config"))?
             .to_string();
 
         let pool = CustomPool::builder(host, user, password)

@@ -12,6 +12,7 @@ use super::params::Params;
 use super::{PageResult, WebState, html};
 use axum::extract::State;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use wikimisc::escape;
 use wikimisc::title::{page_url, percent_encode, ucfirst};
 
@@ -53,7 +54,12 @@ pub(super) async fn bot_status(State(state): State<WebState>, params: Params) ->
             let wiki = params.get_or("wiki", "");
             let page = params.get_or("page", "").replace(' ', "_");
             let details = state.bot_status.page(wiki, &page).await?;
-            page_view(wiki, &page, details.as_ref(), state.server_for_wiki(wiki))
+            page_view(
+                wiki,
+                &page,
+                details.as_ref(),
+                state.server_for_wiki(wiki).as_deref(),
+            )
         }
         action => format!("<pre>Unknown action '{}'</pre>", escape::html(action)),
     };
@@ -180,14 +186,16 @@ fn groups_view(summaries: &[WikiSummary]) -> String {
         <thead><tr><th>Group</th><th class='num'>Wikis</th><th class='num'>Listeria pages</th></tr></thead><tbody>"
         .to_string();
     for (group, (wikis, pages)) in &groups {
-        ret += &format!(
+        let _ = write!(
+            ret,
             "<tr><th>{}</th>{}{}</tr>",
             html::link(&group_url(group), &ucfirst(group)),
             number_cell(*wikis),
             number_cell(*pages)
         );
     }
-    ret += &format!(
+    let _ = write!(
+        ret,
         "<tr><th>Total</th>{}{}</tr></tbody></table>",
         number_cell(summaries.len() as u64),
         number_cell(summaries.iter().map(WikiSummary::total).sum())
@@ -203,7 +211,8 @@ fn group_view(group: &str, summaries: &[WikiSummary]) -> String {
     );
     for summary in summaries.iter().filter(|summary| summary.group() == group) {
         let ok = summary.with_status("OK");
-        ret += &format!(
+        let _ = write!(
+            ret,
             "<tr><th>{}</th><td>{}</td>{}{}{}</tr>",
             html::link(&wiki_status_url(&summary.wiki, None), &summary.wiki),
             summary.site_link(),
@@ -236,7 +245,8 @@ fn wiki_view(
          <thead><tr><th>Status</th><th class='num'>Pages</th></tr></thead><tbody>"
     );
     for status in summary.statuses() {
-        ret += &format!(
+        let _ = write!(
+            ret,
             "<tr><th>{}</th>{}</tr>",
             html::link(&wiki_status_url(wiki, Some(status)), status),
             number_cell(summary.with_status(status))
@@ -252,7 +262,8 @@ fn wiki_view(
 fn pages_with_status(summary: &WikiSummary, status: &str, pages: &[PageRow]) -> String {
     let mut ret = format!("<h2 id='status_{0}'>{0}</h2>", escape::html(status));
     if pages.len() > MAX_LISTED_PAGES {
-        ret += &format!(
+        let _ = write!(
+            ret,
             "<p>The first {} of {} pages:</p>",
             html::thousands(MAX_LISTED_PAGES as u64),
             html::thousands(summary.with_status(status))
@@ -261,7 +272,8 @@ fn pages_with_status(summary: &WikiSummary, status: &str, pages: &[PageRow]) -> 
     ret += "<table class='table table-striped'><thead><tr><th>Page</th><th>Note</th>\
         <th class='nowrap'>Last update</th><th class='num nowrap'>Time [sec]</th></tr></thead><tbody>";
     for row in pages.iter().take(MAX_LISTED_PAGES) {
-        ret += &format!(
+        let _ = write!(
+            ret,
             "<tr><th>{} <small>[{}]</small></th><td>{}</td><td class='nowrap'>{}</td>{}</tr>",
             page_link(summary.server.as_deref(), &row.page),
             html::link(&page_status_url(&summary.wiki, &row.page), "details"),
@@ -287,7 +299,7 @@ fn page_view(
     wiki: &str,
     page: &str,
     details: Option<&PageDetails>,
-    server: Option<String>,
+    server: Option<&str>,
 ) -> String {
     let Some(details) = details else {
         return format!(
@@ -296,13 +308,13 @@ fn page_view(
             escape::html(wiki)
         );
     };
-    let wiki_link = match &server {
+    let wiki_link = match server {
         Some(server) => html::link(server, &details.wiki),
         None => escape::html(&details.wiki).into_owned(),
     };
     let optional = |number: Option<i64>| number.map(|n| n.to_string()).unwrap_or_default();
     let rows = [
-        ("Page", page_link(server.as_deref(), &details.page)),
+        ("Page", page_link(server, &details.page)),
         ("Wiki", wiki_link),
         (
             "Status",
@@ -332,7 +344,10 @@ fn page_view(
     ];
     let mut ret = "<table class='table table-striped'><tbody>".to_string();
     for (label, value) in rows {
-        ret += &format!("<tr><th class='nowrap'>{label}</th><td>{value}</td></tr>");
+        let _ = write!(
+            ret,
+            "<tr><th class='nowrap'>{label}</th><td>{value}</td></tr>"
+        );
     }
     ret += "</tbody></table>";
     ret
@@ -497,7 +512,12 @@ mod tests {
             bot_version: Some(2),
             ..Default::default()
         };
-        let html = page_view("dewiki", &details.page, Some(&details), server("dewiki"));
+        let html = page_view(
+            "dewiki",
+            &details.page,
+            Some(&details),
+            server("dewiki").as_deref(),
+        );
         assert!(html.contains(">Benutzer:Magnus Manske/listeria test</a>"));
         assert!(html.contains("<td>32 seconds</td>"));
         assert!(html.contains("<th class='nowrap'>Bot version</th><td>2</td>"));

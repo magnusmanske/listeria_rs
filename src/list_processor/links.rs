@@ -7,7 +7,6 @@ use crate::result_cell_part::{LinkTarget, ResultCellPart};
 use crate::template_params::LinksType;
 use anyhow::Result;
 use futures::StreamExt;
-use futures::future::join_all;
 use std::sync::Arc;
 use wikimisc::wikibase::EntityTrait;
 
@@ -23,11 +22,9 @@ impl super::ListProcessor {
         // entities are cached, so one `join_all` over every row would keep a
         // runtime worker from serving timers and the telemetry push.
         for chunk in list.results_mut().chunks_mut(ITEMS_PER_YIELD) {
-            let futures: Vec<_> = chunk
-                .iter_mut()
-                .map(|row| Self::process_items_to_local_links_row(&wiki, &language, &ecw, row))
-                .collect();
-            join_all(futures).await;
+            for row in chunk.iter_mut() {
+                Self::process_items_to_local_links_row(&wiki, &language, &ecw, row);
+            }
             tokio::task::yield_now().await;
         }
         Ok(())
@@ -68,20 +65,15 @@ impl super::ListProcessor {
         Ok(())
     }
 
-    async fn process_items_to_local_links_row(
+    fn process_items_to_local_links_row(
         wiki: &str,
         language: &str,
         ecw: &crate::entity_container_wrapper::EntityContainerWrapper,
         row: &mut crate::result_row::ResultRow,
     ) {
-        let futures: Vec<_> = row
-            .cells_mut()
-            .iter_mut()
-            .map(|cell| {
-                ResultCell::localize_item_links_in_parts(cell.parts_mut(), ecw, wiki, language)
-            })
-            .collect();
-        futures::future::join_all(futures).await;
+        for cell in row.cells_mut().iter_mut() {
+            ResultCell::localize_item_links_in_parts(cell.parts_mut(), ecw, wiki, language);
+        }
     }
 
     fn collect_entity_ids_from_results(list: &ListeriaList) -> Vec<String> {
@@ -92,7 +84,7 @@ impl super::ListProcessor {
                     if let ResultCellPart::Entity(entity_info) = part.part()
                         && entity_info.try_localize
                     {
-                        ids.push(entity_info.id.to_owned());
+                        ids.push(entity_info.id.clone());
                     }
                 });
             });
@@ -107,20 +99,13 @@ impl super::ListProcessor {
         let language: Arc<str> = list.language().into();
         let mut labels: Vec<String> = Vec::new();
         for chunk in ids.chunks(ITEMS_PER_YIELD) {
-            let futures: Vec<_> = chunk
-                .iter()
-                .map(|id| {
-                    let ecw = ecw.clone();
-                    let language = Arc::clone(&language);
-                    let id = id.clone();
-                    async move {
-                        ecw.get_entity(&id)
-                            .await
-                            .and_then(|e| e.label_in_locale(&language).map(|l| l.to_string()))
-                    }
-                })
-                .collect();
-            labels.extend(join_all(futures).await.into_iter().flatten());
+            for id in chunk {
+                if let Some(entity) = ecw.get_entity(id)
+                    && let Some(label) = entity.label_in_locale(&language)
+                {
+                    labels.push(label.to_string());
+                }
+            }
             tokio::task::yield_now().await;
         }
         labels.sort();
@@ -154,23 +139,14 @@ impl super::ListProcessor {
         let ecw = list.ecw().clone();
         let mut flags = Vec::with_capacity(list.results().len());
         for chunk in list.results().chunks(ITEMS_PER_YIELD) {
-            let futures: Vec<_> = chunk
-                .iter()
-                .map(|row| {
-                    let ecw = ecw.clone();
-                    let wiki = Arc::clone(&wiki);
-                    let entity_id = row.entity_id().to_string();
-                    async move {
-                        ecw.get_entity(&entity_id).await.is_some_and(|entity| {
-                            entity
-                                .sitelinks()
-                                .as_ref()
-                                .map_or_else(|| true, |sl| !sl.iter().any(|s| *s.site() == *wiki))
-                        })
-                    }
-                })
-                .collect();
-            flags.extend(join_all(futures).await);
+            for row in chunk {
+                flags.push(ecw.get_entity(row.entity_id()).is_some_and(|entity| {
+                    entity
+                        .sitelinks()
+                        .as_ref()
+                        .map_or_else(|| true, |sl| !sl.iter().any(|s| *s.site() == *wiki))
+                }));
+            }
             tokio::task::yield_now().await;
         }
         flags

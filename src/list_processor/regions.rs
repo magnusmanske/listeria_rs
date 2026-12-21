@@ -94,7 +94,7 @@ impl super::ListProcessor {
             match sparql_table.get_row_col(row_id, x_idx) {
                 Some(SparqlValue::Literal(r)) => {
                     if r.len() > region.len() {
-                        region = r.to_string();
+                        region = r;
                     }
                 }
                 _ => continue,

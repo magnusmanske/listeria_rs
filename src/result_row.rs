@@ -135,14 +135,14 @@ impl ResultRow {
                     let ret = RE_LAST_FIRST.replace_all(&ret, "$l, $f");
                     ret.to_string()
                 }
-                None => entity.id().to_string(),
+                None => entity.id().clone(),
             },
             None => "".to_string(),
         }
     }
 
-    fn no_value(datatype: &SnakDataType) -> String {
-        match *datatype {
+    fn no_value(datatype: SnakDataType) -> String {
+        match datatype {
             SnakDataType::Time => "no time",
             SnakDataType::MonolingualText => "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
             _ => "",
@@ -158,7 +158,7 @@ impl ResultRow {
         datatype: &SnakDataType,
     ) -> String {
         let Some(entity) = list.get_entity(&self.entity_id).await else {
-            return Self::no_value(datatype);
+            return Self::no_value(*datatype);
         };
         // get_filtered_claims already restricts to `prop`, so no extra filter.
         match list.get_filtered_claims(&entity, prop).first() {
@@ -166,7 +166,7 @@ impl ResultRow {
                 self.get_sortkey_from_snak(statement.main_snak(), list)
                     .await
             }
-            None => Self::no_value(datatype),
+            None => Self::no_value(*datatype),
         }
     }
 
@@ -232,7 +232,7 @@ impl ResultRow {
 
     /// Compares two sort keys of the same datatype. Multi-key sorting reuses
     /// this for each key, then falls back to the entity ID.
-    pub(crate) fn compare_values(a: &str, b: &str, datatype: &SnakDataType) -> Ordering {
+    pub(crate) fn compare_values(a: &str, b: &str, datatype: SnakDataType) -> Ordering {
         match datatype {
             // Quantity sort keys are amounts and can be fractional ("2327.8"),
             // so compare them as floats; an integer parse would fail on the
@@ -256,7 +256,7 @@ impl ResultRow {
     }
 
     pub fn compare_to(&self, other: &ResultRow, datatype: &SnakDataType) -> Ordering {
-        match Self::compare_values(&self.sortkey, &other.sortkey, datatype) {
+        match Self::compare_values(&self.sortkey, &other.sortkey, *datatype) {
             Ordering::Equal => self.compare_entity_ids(other),
             ordering => ordering,
         }
@@ -330,7 +330,7 @@ impl ResultRow {
                     Self::cells_as_wikitext(list, &cells, raw_cells.as_deref())
                 )
             }
-            None => "|".to_string() + &cells.join("\n|"),
+            None => format!("|{}", cells.join("\n|")),
         }
     }
 }
@@ -382,28 +382,28 @@ mod tests {
 
     #[test]
     fn test_no_value_time() {
-        assert_eq!(ResultRow::no_value(&SnakDataType::Time), "no time");
+        assert_eq!(ResultRow::no_value(SnakDataType::Time), "no time");
     }
 
     #[test]
     fn test_no_value_monolingual() {
-        let result = ResultRow::no_value(&SnakDataType::MonolingualText);
+        let result = ResultRow::no_value(SnakDataType::MonolingualText);
         assert_eq!(result, "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz");
     }
 
     #[test]
     fn test_no_value_string() {
-        assert_eq!(ResultRow::no_value(&SnakDataType::String), "");
+        assert_eq!(ResultRow::no_value(SnakDataType::String), "");
     }
 
     #[test]
     fn test_no_value_quantity() {
-        assert_eq!(ResultRow::no_value(&SnakDataType::Quantity), "");
+        assert_eq!(ResultRow::no_value(SnakDataType::Quantity), "");
     }
 
     #[test]
     fn test_no_value_wikibase_item() {
-        assert_eq!(ResultRow::no_value(&SnakDataType::WikibaseItem), "");
+        assert_eq!(ResultRow::no_value(SnakDataType::WikibaseItem), "");
     }
 
     // --- compare_entity_ids ---

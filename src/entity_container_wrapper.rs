@@ -144,7 +144,7 @@ impl EntityContainerWrapper {
     /// may be in flight against the upstream API at once. Pass `1` to keep the
     /// sequential pre-2026-05 behaviour; the value is clamped to a minimum of
     /// `1` to prevent the semaphore from deadlocking on a misconfigured `0`.
-    pub async fn new(max_concurrent_entry_queries: usize) -> Result<Self> {
+    pub fn new(max_concurrent_entry_queries: usize) -> Result<Self> {
         let max_concurrent_entry_queries = max_concurrent_entry_queries.max(1);
         let ret = Self {
             entities: Arc::new(DashMap::new()),
@@ -268,7 +268,7 @@ impl EntityContainerWrapper {
                 tokio::time::sleep(backoff).await;
                 backoff *= 2;
             }
-            let entity_container = EntityContainer::new();
+            let mut entity_container = EntityContainer::new();
             if let Err(e) = entity_container.load_entities(api, &to_load).await {
                 if attempt == MAX_LOAD_RETRIES {
                     return Err(anyhow!(
@@ -277,7 +277,7 @@ impl EntityContainerWrapper {
                 }
                 continue;
             }
-            self.store_entity_chunk(&to_load, entity_container);
+            self.store_entity_chunk(&to_load, &mut entity_container);
 
             let missing: Vec<String> = to_load
                 .iter()
@@ -305,7 +305,7 @@ impl EntityContainerWrapper {
     /// Taking them out (rather than cloning, or round-tripping through JSON)
     /// means each entity exists once: a large item such as a country can
     /// take tens of megabytes, and a chunk holds hundreds of them.
-    fn store_entity_chunk(&self, chunk: &[String], entity_container: EntityContainer) {
+    fn store_entity_chunk(&self, chunk: &[String], entity_container: &mut EntityContainer) {
         for entity_id in chunk {
             if let Some(mut entity) = entity_container.remove_entity(entity_id) {
                 if let Some(projection) = &self.projection {
@@ -327,15 +327,15 @@ impl EntityContainerWrapper {
             .collect();
         tokio::task::spawn_blocking(move || Self::unique_shuffle_entity_ids(&new_ids))
             .await
-            .map_err(|e| anyhow!("spawn_blocking join error: {e}"))?
+            .map_err(|e| anyhow!("spawn_blocking join error: {e}"))
     }
 
-    fn unique_shuffle_entity_ids(ids: &[String]) -> Result<Vec<String>> {
+    fn unique_shuffle_entity_ids(ids: &[String]) -> Vec<String> {
         let mut ids = ids.to_vec();
         ids.sort_unstable();
         ids.dedup();
         ids.shuffle(&mut rand::rng());
-        Ok(ids)
+        ids
     }
 
     #[must_use]
@@ -375,23 +375,23 @@ impl EntityContainerWrapper {
         }
     }
 
-    pub async fn get_entity(&self, entity_id: &str) -> Option<EntityEntry> {
+    #[expect(
+        clippy::print_stdout,
+        reason = "in test mode, feeds the entities.tab recipe in src/bin/main.rs"
+    )]
+    pub fn get_entity(&self, entity_id: &str) -> Option<EntityEntry> {
         if cfg!(test) {
             println!("{entity_id}\tentity_loaded");
         }
         self.entities.get(entity_id).map(|e| e.value().clone())
     }
 
-    pub async fn get_local_entity_label(
-        &self,
-        entity: &MyEntity,
-        language: &str,
-    ) -> Option<String> {
+    pub fn get_local_entity_label(&self, entity: &MyEntity, language: &str) -> Option<String> {
         entity.label_in_locale(language).map(|s| s.to_string())
     }
 
-    pub async fn get_entity_label_with_fallback(&self, entity_id: &str, language: &str) -> String {
-        let Some(entity) = self.get_entity(entity_id).await else {
+    pub fn get_entity_label_with_fallback(&self, entity_id: &str, language: &str) -> String {
+        let Some(entity) = self.get_entity(entity_id) else {
             return entity_id.to_string();
         };
         Self::label_with_fallback_from_entity(&entity, language, entity_id)
@@ -414,24 +414,23 @@ impl EntityContainerWrapper {
             .to_string()
     }
 
-    pub async fn entity_to_local_link(
+    pub fn entity_to_local_link(
         &self,
         item: &str,
         wiki: &str,
         language: &str,
     ) -> Option<ResultCellPart> {
-        let entity = self.get_entity(item).await?;
+        let entity = self.get_entity(item)?;
         let page = entity
             .sitelinks()
             .as_ref()?
             .iter()
             .find(|s| *s.site() == wiki)
-            .map(|s| s.title().to_string())?;
+            .map(|s| s.title().clone())?;
 
         let label = self
             .get_local_entity_label(&entity, language)
-            .await
-            .unwrap_or_else(|| page.to_string());
+            .unwrap_or_else(|| page.clone());
 
         Some(ResultCellPart::LocalLink(LocalLinkInfo::new(
             page,
@@ -449,16 +448,16 @@ impl EntityContainerWrapper {
         if sparql_table.is_empty() {
             return None;
         }
-        self.use_local_links(list, entity_id).await?;
+        self.use_local_links(list, entity_id)?;
 
         let mut row = ResultRow::new(entity_id);
         row.from_columns(list, sparql_table).await;
         Some(row)
     }
 
-    async fn use_local_links(&self, list: &impl RenderContext, entity_id: &str) -> Option<()> {
+    fn use_local_links(&self, list: &impl RenderContext, entity_id: &str) -> Option<()> {
         if LinksType::Local == *list.template_params().links() {
-            let entity = self.get_entity(entity_id).await?;
+            let entity = self.get_entity(entity_id)?;
             entity
                 .sitelinks()
                 .as_ref()?
@@ -476,8 +475,8 @@ impl EntityContainerWrapper {
     /// Returns the first matching string-valued formatter — the upstream
     /// Wikidata model permits multiple formatters but list rendering can only
     /// use one, so the iteration short-circuits via `find_map`.
-    pub async fn external_id_url(&self, prop: &str, id: &str) -> Option<String> {
-        let pi = self.get_entity(prop).await?;
+    pub fn external_id_url(&self, prop: &str, id: &str) -> Option<String> {
+        let pi = self.get_entity(prop)?;
         let claims = pi.claims_with_property(FORMATTER_URL_PROPERTY);
         let candidates: Vec<_> = claims
             .iter()
@@ -511,8 +510,8 @@ impl EntityContainerWrapper {
     /// Symbols ("km") read more naturally than unit labels ("kilometre") and
     /// sidestep the plural/grammar problems labels have in many languages
     /// (issue #174). Callers fall back to the label when this returns `None`.
-    pub async fn get_unit_symbol(&self, unit_id: &str, language: &str) -> Option<String> {
-        let unit = self.get_entity(unit_id).await?;
+    pub fn get_unit_symbol(&self, unit_id: &str, language: &str) -> Option<String> {
+        let unit = self.get_entity(unit_id)?;
         let claims = unit.claims_with_property(UNIT_SYMBOL_PROPERTY);
         let candidates: Vec<_> = claims
             .iter()
@@ -544,9 +543,9 @@ impl EntityContainerWrapper {
         })
     }
 
-    pub async fn get_datatype_for_property(&self, prop: &str) -> SnakDataType {
+    pub fn get_datatype_for_property(&self, prop: &str) -> SnakDataType {
         #[allow(clippy::collapsible_match)]
-        match self.get_entity(prop).await {
+        match self.get_entity(prop) {
             Some(entity) => match &entity.0 {
                 Entity::Property(p) => match p.datatype() {
                     Some(t) => t.to_owned(),
@@ -572,10 +571,10 @@ impl EntityContainerWrapper {
         for part_with_reference in parts {
             match part_with_reference.part() {
                 ResultCellPart::Entity(entity_info) if entity_info.try_localize => {
-                    out.push(entity_info.id.to_owned());
+                    out.push(entity_info.id.clone());
                 }
                 ResultCellPart::ExternalId(ext_id_info) => {
-                    out.push(ext_id_info.property.to_owned());
+                    out.push(ext_id_info.property.clone());
                 }
                 ResultCellPart::SnakList(v) => {
                     Self::gather_entities_and_external_properties_into(v, out);
@@ -597,14 +596,14 @@ mod tests {
     async fn test_new_clamps_zero_concurrency_to_one() {
         // A misconfigured 0 would deadlock the semaphore — the constructor
         // must clamp it to a working minimum rather than trust the caller.
-        let ecw = EntityContainerWrapper::new(0).await.unwrap();
+        let ecw = EntityContainerWrapper::new(0).unwrap();
         assert_eq!(ecw.semaphore.available_permits(), 1);
     }
 
     #[tokio::test]
     #[ignore = "requires live Wikidata API access"]
     async fn test_entity_caching() {
-        let ecw = EntityContainerWrapper::new(5).await.unwrap();
+        let ecw = EntityContainerWrapper::new(5).unwrap();
         let api = Api::new("https://www.wikidata.org/w/api.php")
             .await
             .unwrap();
@@ -614,7 +613,7 @@ mod tests {
             .collect();
         ecw.load_entities(&api, &ids).await.unwrap();
 
-        let e2 = ecw.get_entity("Q2").await.unwrap();
+        let e2 = ecw.get_entity("Q2").unwrap();
         assert_eq!(e2.id(), "Q2");
     }
 
@@ -625,7 +624,7 @@ mod tests {
     /// from the fetch list and rendered as bare `[[Qxxx]]` in the output.
     #[tokio::test]
     async fn test_filter_ids_only_skips_actually_inserted_entities() {
-        let ecw = EntityContainerWrapper::new(5).await.unwrap();
+        let ecw = EntityContainerWrapper::new(5).unwrap();
 
         // Insert one entity directly via the JSON path (no network).
         let json = serde_json::json!({
@@ -654,7 +653,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_len_grows_with_inserts() {
-        let ecw = EntityContainerWrapper::new(5).await.unwrap();
+        let ecw = EntityContainerWrapper::new(5).unwrap();
         // `new()` pre-seeds the cache with test fixtures under cfg(test);
         // assert deltas from that baseline rather than absolute sizes.
         let baseline = ecw.len();
@@ -731,7 +730,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_inserted_entity_is_retrievable() {
-        let ecw = EntityContainerWrapper::new(5).await.unwrap();
+        let ecw = EntityContainerWrapper::new(5).unwrap();
         let json = serde_json::json!({
             "type": "item",
             "id": "Q12345",
@@ -743,10 +742,7 @@ mod tests {
         });
         ecw.set_entity_from_json(&json).unwrap();
 
-        let got = ecw
-            .get_entity("Q12345")
-            .await
-            .expect("entity must be present");
+        let got = ecw.get_entity("Q12345").expect("entity must be present");
         assert_eq!(got.id(), "Q12345");
         assert_eq!(
             got.label_in_locale("en"),
@@ -791,7 +787,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_get_unit_symbol_prefers_requested_language() {
-        let ecw = EntityContainerWrapper::new(5).await.unwrap();
+        let ecw = EntityContainerWrapper::new(5).unwrap();
         ecw.set_entity_from_json(&unit_symbol_json(
             "Q828224",
             &[
@@ -802,15 +798,12 @@ mod tests {
         ))
         .unwrap();
 
-        assert_eq!(
-            ecw.get_unit_symbol("Q828224", "ru").await,
-            Some("км".to_string())
-        );
+        assert_eq!(ecw.get_unit_symbol("Q828224", "ru"), Some("км".to_string()));
     }
 
     #[tokio::test]
     async fn test_get_unit_symbol_falls_back_to_mul_then_english() {
-        let ecw = EntityContainerWrapper::new(5).await.unwrap();
+        let ecw = EntityContainerWrapper::new(5).unwrap();
         ecw.set_entity_from_json(&unit_symbol_json(
             "Q828224",
             &[("en", "km", "normal"), ("mul", "KM", "normal")],
@@ -820,20 +813,14 @@ mod tests {
             .unwrap();
 
         // No `ca` symbol, so `mul` wins over English.
-        assert_eq!(
-            ecw.get_unit_symbol("Q828224", "ca").await,
-            Some("KM".to_string())
-        );
+        assert_eq!(ecw.get_unit_symbol("Q828224", "ca"), Some("KM".to_string()));
         // Neither `ca` nor `mul`, so English is the last resort.
-        assert_eq!(
-            ecw.get_unit_symbol("Q11573", "ca").await,
-            Some("m".to_string())
-        );
+        assert_eq!(ecw.get_unit_symbol("Q11573", "ca"), Some("m".to_string()));
     }
 
     #[tokio::test]
     async fn test_get_unit_symbol_respects_rank() {
-        let ecw = EntityContainerWrapper::new(5).await.unwrap();
+        let ecw = EntityContainerWrapper::new(5).unwrap();
         ecw.set_entity_from_json(&unit_symbol_json(
             "Q828224",
             &[
@@ -843,20 +830,17 @@ mod tests {
         ))
         .unwrap();
 
-        assert_eq!(
-            ecw.get_unit_symbol("Q828224", "en").await,
-            Some("km".to_string())
-        );
+        assert_eq!(ecw.get_unit_symbol("Q828224", "en"), Some("km".to_string()));
     }
 
     #[tokio::test]
     async fn test_get_unit_symbol_absent_without_p5061() {
-        let ecw = EntityContainerWrapper::new(5).await.unwrap();
+        let ecw = EntityContainerWrapper::new(5).unwrap();
         ecw.set_entity_from_json(&unit_symbol_json("Q828224", &[]))
             .unwrap();
 
-        assert_eq!(ecw.get_unit_symbol("Q828224", "en").await, None);
-        assert_eq!(ecw.get_unit_symbol("Q999999", "en").await, None);
+        assert_eq!(ecw.get_unit_symbol("Q828224", "en"), None);
+        assert_eq!(ecw.get_unit_symbol("Q999999", "en"), None);
     }
 
     /// An item with one statement for each of `properties`.
@@ -899,20 +883,20 @@ mod tests {
     #[tokio::test]
     async fn test_entities_keep_all_statements_by_default() {
         // Without a property list (e.g. `load-test-entities`) nothing is dropped.
-        let ecw = EntityContainerWrapper::new(1).await.unwrap();
+        let ecw = EntityContainerWrapper::new(1).unwrap();
         let item = item_with_statements("Q1000001", &["P17", "P31"]);
-        ecw.store_entity_chunk(&["Q1000001".to_string()], container_with(&[item]));
-        let entity = ecw.get_entity("Q1000001").await.unwrap();
+        ecw.store_entity_chunk(&["Q1000001".to_string()], &mut container_with(&[item]));
+        let entity = ecw.get_entity("Q1000001").unwrap();
         assert_eq!(properties_of(&entity), ["P17", "P31"]);
     }
 
     #[tokio::test]
     async fn test_entities_keep_only_statements_that_are_read() {
-        let mut ecw = EntityContainerWrapper::new(1).await.unwrap();
+        let mut ecw = EntityContainerWrapper::new(1).unwrap();
         ecw.keep_only(EntityProjection::default().with_properties(["P17".to_string()]));
         let item = item_with_statements("Q1000002", &["P17", "P31", "P1630", "P5061"]);
-        ecw.store_entity_chunk(&["Q1000002".to_string()], container_with(&[item]));
-        let entity = ecw.get_entity("Q1000002").await.unwrap();
+        ecw.store_entity_chunk(&["Q1000002".to_string()], &mut container_with(&[item]));
+        let entity = ecw.get_entity("Q1000002").unwrap();
         // P1630 and P5061 are read by the cache itself, so they stay too.
         assert_eq!(properties_of(&entity), ["P1630", "P17", "P5061"]);
         assert_eq!(entity.id(), "Q1000002");
@@ -920,7 +904,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_keep_only_keeps_the_fallback_labels() {
-        let mut ecw = EntityContainerWrapper::new(1).await.unwrap();
+        let mut ecw = EntityContainerWrapper::new(1).unwrap();
         ecw.keep_only(EntityProjection::default().with_label_languages(["ja".to_string()]));
         let labels: serde_json::Map<String, serde_json::Value> = ["ar", "ja", "nl", "xx"]
             .iter()
@@ -933,8 +917,8 @@ mod tests {
             .collect();
         let mut item = item_with_statements("Q1000003", &[]);
         item["labels"] = labels.into();
-        ecw.store_entity_chunk(&["Q1000003".to_string()], container_with(&[item]));
-        let entity = ecw.get_entity("Q1000003").await.unwrap();
+        ecw.store_entity_chunk(&["Q1000003".to_string()], &mut container_with(&[item]));
+        let entity = ecw.get_entity("Q1000003").unwrap();
         // "ar" is the first label, "nl" a fallback language, "ja" was asked for.
         let languages: Vec<&str> = entity.labels().iter().map(|l| l.language()).collect();
         assert_eq!(languages, ["ar", "ja", "nl"]);
@@ -947,14 +931,14 @@ mod tests {
     #[tokio::test]
     async fn test_keep_only_applies_to_cached_entities_without_changing_shared_ones() {
         // Test entities are preloaded from a shared cache (Q42 among them).
-        let mut ecw = EntityContainerWrapper::new(1).await.unwrap();
-        let before = ecw.get_entity("Q42").await.unwrap();
+        let mut ecw = EntityContainerWrapper::new(1).unwrap();
+        let before = ecw.get_entity("Q42").unwrap();
         assert!(before.claims().len() > 1);
         ecw.keep_only(EntityProjection::default());
-        assert!(ecw.get_entity("Q42").await.unwrap().claims().is_empty());
+        assert!(ecw.get_entity("Q42").unwrap().claims().is_empty());
         // The entity handed out before, and other caches, are untouched.
         assert!(before.claims().len() > 1);
-        let other = EntityContainerWrapper::new(1).await.unwrap();
-        assert!(other.get_entity("Q42").await.unwrap().claims().len() > 1);
+        let other = EntityContainerWrapper::new(1).unwrap();
+        assert!(other.get_entity("Q42").unwrap().claims().len() > 1);
     }
 }

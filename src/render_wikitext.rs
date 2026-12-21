@@ -6,6 +6,7 @@ use crate::{
 };
 use anyhow::Result;
 use futures::future::join_all;
+use std::fmt::Write as _;
 
 #[derive(Debug, Clone, Copy)]
 pub struct RendererWikitext;
@@ -151,7 +152,7 @@ impl RendererWikitext {
                     // parameter (codeberg #32). Historical default has no
                     // explicit width attribute, so `None` produces no addition.
                     if let Some(w) = list.template_params().table_width() {
-                        wt += &format!(" width='{w}'");
+                        let _ = write!(wt, " width='{w}'");
                     }
                     wt += "\n";
                     list.columns().iter().for_each(|col| {
@@ -247,7 +248,7 @@ impl RendererWikitext {
                 .map(|(_, row)| row)
                 .zip(rows.iter())
                 .map(|(row, rendered)| match &list.header_template() {
-                    Some(_) => rendered.to_string(),
+                    Some(_) => rendered.clone(),
                     None => format!(
                         "\n|- class='wd_{}'\n{}",
                         row.entity_id().to_lowercase(),
@@ -279,7 +280,7 @@ mod tests {
                 .unwrap(),
         );
         let template = Template::new_from_params(template_text).unwrap();
-        let mut list = ListeriaList::new(template, page_params).await.unwrap();
+        let mut list = ListeriaList::new(template, page_params).unwrap();
         // ListeriaList::new uses default TemplateParams; the template's actual
         // params are only applied by process_template (called inside process()).
         // Tests that inspect template-derived behaviour must call it explicitly.

@@ -185,6 +185,10 @@ impl MainCommands {
         Ok(())
     }
 
+    #[expect(
+        clippy::print_stdout,
+        reason = "the subcommand's purpose is to print the entity cache JSON"
+    )]
     pub async fn load_test_entities(&mut self) -> Result<()> {
         let mut items = tokio::task::spawn_blocking(|| -> Result<Vec<String>> {
             let content = read_to_string("test_data/entities.tab")?;
@@ -201,8 +205,7 @@ impl MainCommands {
                 .clone()
                 .with_max_local_cached_entities(1_000_000),
         );
-        let ecw = EntityContainerWrapper::new(self.config.max_concurrent_entry_queries())
-            .await?
+        let ecw = EntityContainerWrapper::new(self.config.max_concurrent_entry_queries())?
             .with_circuit_breaker(
                 self.config
                     .mw_api_circuit_breaker(crate::configuration::MW_API_ENTITIES_KEY),
@@ -214,7 +217,7 @@ impl MainCommands {
 
         let mut first = true;
         for item in items {
-            let entity = match ecw.get_entity(&item).await {
+            let entity = match ecw.get_entity(&item) {
                 Some(e) => e,
                 None => continue,
             };
@@ -432,12 +435,16 @@ mod tests {
 
     const NO_TIMEOUT: Duration = Duration::from_secs(60);
 
-    async fn panicking_page(message: &'static str) -> Result<WikiPageResult> {
-        panic!("{message}")
+    fn panicking_page(
+        message: &'static str,
+    ) -> impl std::future::Future<Output = Result<WikiPageResult>> {
+        std::future::poll_fn(move |_| -> std::task::Poll<Result<WikiPageResult>> {
+            panic!("{message}")
+        })
     }
 
-    async fn panicking_page_with_str() -> Result<WikiPageResult> {
-        panic!("boom")
+    fn panicking_page_with_str() -> impl std::future::Future<Output = Result<WikiPageResult>> {
+        std::future::poll_fn(|_| -> std::task::Poll<Result<WikiPageResult>> { panic!("boom") })
     }
 
     #[tokio::test]

@@ -44,29 +44,29 @@ impl Column {
         &self.obj
     }
 
-    pub async fn generate_label(&mut self, list: &ListeriaList) {
+    pub fn generate_label(&mut self, list: &ListeriaList) {
         if self.has_label {
             return;
         }
         match &self.obj {
             ColumnType::Property(prop) => {
-                self.label = list.get_label_with_fallback(prop).await;
+                self.label = list.get_label_with_fallback(prop);
             }
             ColumnType::PropertyQualifier((prop, qual)) => {
-                let prop_label = list.get_label_with_fallback(prop).await;
-                let qual_label = list.get_label_with_fallback(qual).await;
+                let prop_label = list.get_label_with_fallback(prop);
+                let qual_label = list.get_label_with_fallback(qual);
                 self.label = format!("{prop_label}/{qual_label}");
             }
             ColumnType::PropertyQualifierValue((prop1, _qual, prop2)) => {
-                let prop1_label = list.get_label_with_fallback(prop1).await;
-                let prop2_label = list.get_label_with_fallback(prop2).await;
+                let prop1_label = list.get_label_with_fallback(prop1);
+                let prop2_label = list.get_label_with_fallback(prop2);
                 self.label = format!("{prop1_label}/{prop2_label}");
             }
             ColumnType::Sitelink(wiki) => {
                 self.label = wiki.clone();
             }
             ColumnType::File(FileSource::Property(prop)) => {
-                self.label = list.get_label_with_fallback(prop).await;
+                self.label = list.get_label_with_fallback(prop);
             }
             // All other variants keep the label that was parsed from the column spec.
             _ => {}

@@ -47,7 +47,7 @@ mod tests {
             "{{Wikidata list|columns=item|sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }}}";
         let template = Template::new_from_params(template_text).unwrap();
 
-        ListeriaList::new(template, page_params).await.unwrap()
+        ListeriaList::new(template, page_params).unwrap()
     }
 
     #[test]
@@ -370,16 +370,16 @@ mod tests {
 
     // ── shadow_files_in_batch ────────────────────────────────────────────────
 
-    fn shadow_batch(files: &[&str], response: serde_json::Value) -> Vec<String> {
+    fn shadow_batch(files: &[&str], response: &serde_json::Value) -> Vec<String> {
         let files: Vec<String> = files.iter().map(|f| (*f).to_string()).collect();
-        ListProcessor::shadow_files_in_batch(&files, "File", &response)
+        ListProcessor::shadow_files_in_batch(&files, "File", response)
     }
 
     #[test]
     fn test_shadow_files_in_batch_shared_file_excluded() {
         let shadows = shadow_batch(
             &["Example.jpg"],
-            serde_json::json!({
+            &serde_json::json!({
                 "query": {
                     "pages": {
                         "1": { "title": "File:Example.jpg", "imagerepository": "shared" }
@@ -394,7 +394,7 @@ mod tests {
     fn test_shadow_files_in_batch_local_file_included() {
         let shadows = shadow_batch(
             &["LocalOverride.jpg"],
-            serde_json::json!({
+            &serde_json::json!({
                 "query": {
                     "pages": {
                         "2": { "title": "File:LocalOverride.jpg", "imagerepository": "local" }
@@ -407,13 +407,13 @@ mod tests {
 
     #[test]
     fn test_shadow_files_in_batch_missing_pages_assumed_local() {
-        let shadows = shadow_batch(&["Unknown.jpg"], serde_json::json!({ "query": {} }));
+        let shadows = shadow_batch(&["Unknown.jpg"], &serde_json::json!({ "query": {} }));
         assert_eq!(shadows, vec!["Unknown.jpg"]);
     }
 
     #[test]
     fn test_shadow_files_in_batch_empty_input() {
-        let shadows = shadow_batch(&[], serde_json::json!({ "query": { "pages": {} } }));
+        let shadows = shadow_batch(&[], &serde_json::json!({ "query": { "pages": {} } }));
         assert!(shadows.is_empty());
     }
 
@@ -421,7 +421,7 @@ mod tests {
     fn test_shadow_files_in_batch_matches_normalized_titles() {
         let shadows = shadow_batch(
             &["Shadow_file.jpg", "Fine.jpg", "Missing.jpg"],
-            serde_json::json!({
+            &serde_json::json!({
                 "query": {
                     "normalized": [
                         { "from": "File:Shadow_file.jpg", "to": "File:Shadow file.jpg" }
@@ -590,7 +590,7 @@ mod tests {
                         part.part()
                         && entity_info.try_localize
                     {
-                        ids.push(entity_info.id.to_owned());
+                        ids.push(entity_info.id.clone());
                     }
                 });
             });
@@ -645,7 +645,8 @@ mod tests {
             "alpha".to_string(),
         ];
 
-        ListProcessor::assign_row_section_ids(&mut list, section_names, name2id, misc_id).unwrap();
+        ListProcessor::assign_row_section_ids(&mut list, &section_names, &name2id, misc_id)
+            .unwrap();
 
         for row in list.results().iter() {
             assert!(
@@ -673,7 +674,7 @@ mod tests {
 
         let section_names = vec!["alpha".to_string()];
         let result =
-            ListProcessor::assign_row_section_ids(&mut list, section_names, name2id, misc_id);
+            ListProcessor::assign_row_section_ids(&mut list, &section_names, &name2id, misc_id);
         assert!(result.is_err());
     }
 
@@ -698,7 +699,8 @@ mod tests {
             "another_unknown".to_string(),
         ];
 
-        ListProcessor::assign_row_section_ids(&mut list, section_names, name2id, misc_id).unwrap();
+        ListProcessor::assign_row_section_ids(&mut list, &section_names, &name2id, misc_id)
+            .unwrap();
 
         assert_eq!(list.results()[0].section(), 0);
         assert_eq!(list.results()[1].section(), misc_id);
@@ -739,7 +741,8 @@ mod tests {
             ListProcessor::create_section_mappings(valid_section_names, "Misc");
         *list.section_id_to_name_mut() = id2name;
 
-        ListProcessor::assign_row_section_ids(&mut list, section_names, name2id, misc_id).unwrap();
+        ListProcessor::assign_row_section_ids(&mut list, &section_names, &name2id, misc_id)
+            .unwrap();
 
         for (i, row) in list.results().iter().enumerate() {
             let section_name = list.section_name(row.section());
@@ -787,7 +790,8 @@ mod tests {
             ListProcessor::create_section_mappings(valid_section_names, "Misc");
         *list.section_id_to_name_mut() = id2name;
 
-        ListProcessor::assign_row_section_ids(&mut list, section_names, name2id, misc_id).unwrap();
+        ListProcessor::assign_row_section_ids(&mut list, &section_names, &name2id, misc_id)
+            .unwrap();
 
         for i in 0..22 {
             assert_eq!(

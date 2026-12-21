@@ -14,7 +14,7 @@ impl super::ListProcessor {
         let section_names = match list.template_params().section().clone() {
             SectionType::Property(p) => {
                 list.load_row_entities().await?;
-                let datatype = list.ecw().get_datatype_for_property(&p).await;
+                let datatype = list.ecw().get_datatype_for_property(&p);
                 list.profile("AFTER list::process_assign_sections 1").await;
                 Self::get_section_names_for_rows(list, &p, &datatype).await
             }
@@ -40,7 +40,7 @@ impl super::ListProcessor {
         *list.section_id_to_name_mut() = id2name;
         list.profile("AFTER list::process_assign_sections 8").await;
 
-        Self::assign_row_section_ids(list, section_names, name2id, misc_id)?;
+        Self::assign_row_section_ids(list, &section_names, &name2id, misc_id)?;
         list.profile("AFTER list::process_assign_sections 9").await;
 
         Ok(())
@@ -113,8 +113,8 @@ impl super::ListProcessor {
 
     pub(crate) fn assign_row_section_ids(
         list: &mut ListeriaList,
-        section_names: Vec<String>,
-        name2id: HashMap<String, usize>,
+        section_names: &[String],
+        name2id: &HashMap<String, usize>,
         misc_id: usize,
     ) -> Result<()> {
         if section_names.len() != list.results().len() {

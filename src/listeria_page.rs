@@ -62,7 +62,7 @@ impl ListeriaPage {
         autodesc: Option<Vec<String>>,
     ) -> Result<()> {
         Arc::get_mut(&mut self.page_params)
-            .ok_or(anyhow!("Cannot simulate"))?
+            .ok_or_else(|| anyhow!("Cannot simulate"))?
             .set_simulation(text, sparql_results, autodesc);
         Ok(())
     }
@@ -316,7 +316,8 @@ mod tests {
                     .to_string()
                     .to_uppercase();
             } else {
-                value += &format!("\n{row}");
+                value.push('\n');
+                value.push_str(row);
             }
         }
         if !key.is_empty() {
@@ -335,10 +336,10 @@ mod tests {
             .await
             .unwrap();
         page.do_simulate(
-            data.get("WIKITEXT").map(|s| s.to_string()),
-            data.get("SPARQL_RESULTS").map(|s| s.to_string()),
+            data.get("WIKITEXT").cloned(),
+            data.get("SPARQL_RESULTS").cloned(),
             data.get("AUTODESC")
-                .map(|s| s.split('\n').map(|s| s.to_string()).collect()),
+                .map(|s| s.split('\n').map(str::to_string).collect()),
         )
         .unwrap();
         page.run().await.unwrap();
@@ -688,8 +689,8 @@ mod tests {
         .await
         .unwrap();
         page.do_simulate(
-            data.get("WIKITEXT").map(|s| s.to_string()),
-            data.get("SPARQL_RESULTS").map(|s| s.to_string()),
+            data.get("WIKITEXT").cloned(),
+            data.get("SPARQL_RESULTS").cloned(),
             None,
         )
         .unwrap();

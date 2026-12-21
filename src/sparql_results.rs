@@ -297,7 +297,7 @@ impl SparqlResults {
 
     #[must_use]
     pub fn sparql_main_variable(&self) -> Option<String> {
-        self.sparql_main_variable.to_owned()
+        self.sparql_main_variable.clone()
     }
 }
 

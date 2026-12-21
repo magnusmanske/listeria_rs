@@ -47,7 +47,7 @@ impl ResultGenerator {
                 // `push` impl always returns `Ok(())`; the `?` is here to
                 // honour the fallible signature shared with the disk-spilling
                 // backend (see wikimisc::sparql_table::RowStorage).
-                tmp_table.push(row.to_owned())?;
+                tmp_table.push(row.clone())?;
                 if let Some(x) = list.ecw().get_result_row(&id, &tmp_table, list).await {
                     tmp_results.push(x);
                 }
@@ -68,7 +68,7 @@ impl ResultGenerator {
             if let Some(SparqlValue::Entity(id)) =
                 list.sparql_table().get_row_col(row_id, var_index)
             {
-                id2rows.entry(id.to_string()).or_default().push(row_id);
+                id2rows.entry(id).or_default().push(row_id);
             };
         }
         for (index, id) in sparql_row_ids.iter().enumerate() {
@@ -115,7 +115,7 @@ impl ResultGenerator {
             if let Some(SparqlValue::Entity(id)) =
                 list.sparql_table().get_row_col(row_id, var_index)
             {
-                ids_tmp.push(id.to_string());
+                ids_tmp.push(id);
             }
         }
 
@@ -173,7 +173,7 @@ mod tests {
             "{{Wikidata list|columns=item|sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }}}";
         let template = Template::new_from_params(template_text).unwrap();
 
-        ListeriaList::new(template, page_params).await.unwrap()
+        ListeriaList::new(template, page_params).unwrap()
     }
 
     #[tokio::test]

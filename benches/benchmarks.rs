@@ -1,3 +1,6 @@
+// Benchmarks unwrap freely: a failing setup should stop the benchmark.
+#![allow(clippy::unwrap_used)]
+
 use criterion::{Criterion, criterion_group, criterion_main};
 use listeria::column::Column;
 use listeria::column_type::ColumnType;
@@ -166,10 +169,10 @@ fn bench_template_params_parsing(c: &mut Criterion) {
 
     // LinksType
     group.bench_function("LinksType_local", |b| {
-        b.iter(|| LinksType::new_from_string(black_box("LOCAL".to_string())));
+        b.iter(|| LinksType::new_from_string(black_box("LOCAL")));
     });
     group.bench_function("LinksType_unknown_fallback", |b| {
-        b.iter(|| LinksType::new_from_string(black_box("something_else".to_string())));
+        b.iter(|| LinksType::new_from_string(black_box("something_else")));
     });
 
     // SortMode

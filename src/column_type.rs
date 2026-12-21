@@ -354,7 +354,7 @@ impl ColumnType {
         let local_page = e.sitelinks().as_ref().and_then(|sl| {
             sl.iter()
                 .find(|s| *s.site() == *list.wiki())
-                .map(|s| s.title().to_string())
+                .map(|s| s.title().clone())
         });
         let part = match local_page {
             Some(page) => {
@@ -378,7 +378,7 @@ impl ColumnType {
         let Some(sl) = sitelinks.iter().find(|s| *s.site() == *wiki) else {
             return;
         };
-        let title = sl.title().to_string();
+        let title = sl.title().clone();
         let part = if wiki == list.wiki() {
             ResultCellPart::LocalLink(LocalLinkInfo::new(title.clone(), title, LinkTarget::Page))
         } else {

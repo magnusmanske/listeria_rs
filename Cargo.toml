@@ -66,6 +66,55 @@ tower = { version = "0.5", features = ["util"] }
 name = "benchmarks"
 harness = false
 
+[lints.rust]
+unsafe_code = "forbid"
+keyword_idents = { level = "warn", priority = -1 }
+missing_copy_implementations = "warn"
+missing_debug_implementations = "warn"
+non_ascii_idents = "warn"
+noop_method_call = "warn"
+unused_extern_crates = "warn"
+unused_import_braces = "warn"
+
+[lints.clippy]
+cognitive_complexity = "warn"
+dbg_macro = "warn"
+debug_assert_with_mut_call = "warn"
+doc_link_with_quotes = "warn"
+empty_line_after_outer_attr = "warn"
+empty_structs_with_brackets = "warn"
+float_cmp = "warn"
+float_cmp_const = "warn"
+float_equality_without_abs = "warn"
+missing_const_for_fn = "warn"
+missing_panics_doc = "warn"
+mod_module_files = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+semicolon_if_nothing_returned = "warn"
+unseparated_literal_suffix = "warn"
+shadow_unrelated = "warn"
+similar_names = "warn"
+suspicious_operation_groupings = "warn"
+unused_self = "warn"
+use_debug = "warn"
+used_underscore_binding = "warn"
+useless_let_if_seq = "warn"
+wildcard_dependencies = "warn"
+wildcard_imports = "warn"
+fallible_impl_from = "warn"
+unneeded_field_pattern = "warn"
+fn_params_excessive_bools = "warn"
+unwrap_used = "warn"
+implicit_clone = "warn"
+needless_pass_by_value = "warn"
+or_fun_call = "warn"
+unused_async = "warn"
+unnecessary_wraps = "warn"
+trivially_copy_pass_by_ref = "warn"
+format_push_string = "warn"
+string_add = "warn"
+
 # No `panic = 'abort'`: a panic must fail only the page it happens in, not
 # the whole bot (see `run_page` in src/main_commands.rs).
 [profile.release]

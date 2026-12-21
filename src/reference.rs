@@ -2,6 +2,7 @@
 
 use crate::render_context::RenderContext;
 use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 use wikimisc::date::Date;
 use wikimisc::wikibase::Snak;
 use wikimisc::wikibase::TimeValue;
@@ -135,19 +136,20 @@ impl Reference {
             self.title.as_deref().unwrap_or("")
         );
         if let Some(stated_in) = &self.stated_in {
-            ret += &format!(
+            let _ = write!(
+                ret,
                 "|website={}",
                 list.get_item_link_with_fallback(stated_in).await
             );
         }
         if let Some(date) = &self.date {
-            ret += &format!("|access-date={}", date);
+            let _ = write!(ret, "|access-date={date}");
         }
         if let Some(archive_url) = &self.archive_url {
-            ret += &format!("|archive-url={archive_url}");
+            let _ = write!(ret, "|archive-url={archive_url}");
         }
         if let Some(archive_date) = &self.archive_date {
-            ret += &format!("|archive-date={archive_date}");
+            let _ = write!(ret, "|archive-date={archive_date}");
         }
         ret += "}}";
         ret

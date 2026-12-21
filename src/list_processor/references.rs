@@ -36,7 +36,7 @@ impl super::ListProcessor {
         if let Some(references) = part.references() {
             for reference in references.iter() {
                 if let Some(stated_in) = reference.stated_in() {
-                    items_to_load.push(stated_in.to_string());
+                    items_to_load.push(stated_in.clone());
                 }
             }
         }

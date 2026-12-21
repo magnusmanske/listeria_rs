@@ -44,7 +44,7 @@ impl PartWithReference {
         rownum: usize,
         colnum: usize,
     ) -> String {
-        let wikitext_part = self.part.as_wikitext(list, rownum, colnum).await;
+        let mut wikitext_part = self.part.as_wikitext(list, rownum, colnum).await;
         let wikitext_reference = if let Some(references) = &self.references {
             let futures: Vec<_> = references
                 .iter()
@@ -54,7 +54,8 @@ impl PartWithReference {
         } else {
             String::new()
         };
-        wikitext_part + &wikitext_reference
+        wikitext_part.push_str(&wikitext_reference);
+        wikitext_part
     }
 }
 
@@ -76,7 +77,7 @@ pub enum ResultCellPart {
 }
 
 impl ResultCellPart {
-    async fn localize_snak_list(
+    fn localize_snak_list(
         ecw: &EntityContainerWrapper,
         wiki: &str,
         language: &str,
@@ -86,16 +87,14 @@ impl ResultCellPart {
             let result_cell_part = &mut part_with_reference.part;
             if let ResultCellPart::Entity(entity_info) = result_cell_part
                 && entity_info.try_localize
-                && let Some(ll) = ecw
-                    .entity_to_local_link(&entity_info.id, wiki, language)
-                    .await
+                && let Some(ll) = ecw.entity_to_local_link(&entity_info.id, wiki, language)
             {
                 *result_cell_part = ll;
             }
         }
     }
 
-    pub async fn localize_item_links(
+    pub fn localize_item_links(
         &mut self,
         ecw: &EntityContainerWrapper,
         wiki: &str,
@@ -103,15 +102,12 @@ impl ResultCellPart {
     ) {
         match self {
             ResultCellPart::Entity(entity_info) if entity_info.try_localize => {
-                if let Some(ll) = ecw
-                    .entity_to_local_link(&entity_info.id, wiki, language)
-                    .await
-                {
+                if let Some(ll) = ecw.entity_to_local_link(&entity_info.id, wiki, language) {
                     *self = ll;
                 };
             }
             ResultCellPart::SnakList(v) => {
-                Self::localize_snak_list(ecw, wiki, language, v).await;
+                Self::localize_snak_list(ecw, wiki, language, v);
             }
             _ => {}
         }

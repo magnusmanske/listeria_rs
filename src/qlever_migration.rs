@@ -147,7 +147,7 @@ static DATE_TIME_LITERAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#""([^"]*)"\s*\^\^\s*(?:xsd:dateTime|<http://www\.w3\.org/2001/XMLSchema#dateTime>)"#,
     )
-    .unwrap()
+    .expect("DATE_TIME_LITERAL is a valid regex")
 });
 
 /// A well-formed `xsd:dateTime` value.
@@ -155,7 +155,7 @@ static DATE_TIME_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^-?\d{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$",
     )
-    .unwrap()
+    .expect("DATE_TIME_VALUE is a valid regex")
 });
 
 /// The first `xsd:dateTime` literal in `query` that QLever cannot read.
@@ -172,7 +172,8 @@ fn malformed_date_time(query: &str) -> Option<&str> {
 /// A plain `xsd:duration`; QLever needs `dayTimeDuration` or
 /// `yearMonthDuration` for date arithmetic.
 static PLAIN_DURATION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\^\^\s*(?:xsd:duration|<http://www\.w3\.org/2001/XMLSchema#duration>)").unwrap()
+    Regex::new(r"\^\^\s*(?:xsd:duration|<http://www.w3\.org/2001/XMLSchema#duration>)")
+        .expect("PLAIN_DURATION is a valid regex")
 });
 
 #[cfg(test)]

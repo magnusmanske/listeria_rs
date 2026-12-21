@@ -57,7 +57,7 @@ impl ListeriaBot for ListeriaBotSingle {
     }
     async fn run_single_bot(&self, page: PageToProcess) -> Result<WikiPageResult> {
         let bot = match self.create_bot_for_wiki(page.wiki()).await {
-            Some(bot) => bot.to_owned(),
+            Some(bot) => bot.clone(),
             None => {
                 return Err(anyhow!(
                     "ListeriaBot::run_single_bot: No such wiki '{}'",
@@ -119,10 +119,7 @@ impl ListeriaBotSingle {
     }
 
     fn get_start_template(&self) -> Result<String> {
-        Ok(self
-            .config
-            .get_local_template_title_start("wiki")?
-            .to_string())
+        self.config.get_local_template_title_start("wiki")
     }
     async fn load_more_pages(&self) -> Result<()> {
         let api = self.config.get_default_wbapi()?;
@@ -141,16 +138,16 @@ impl ListeriaBotSingle {
         .collect();
         let mut ticontinue_lock = self.ticontinue.lock().await;
         if let Some(ticontinue) = &*ticontinue_lock {
-            params.insert("ticontinue".to_string(), ticontinue.to_string());
+            params.insert("ticontinue".to_string(), ticontinue.clone());
         }
         let result = api.get_query_api_json(&params).await?;
         let templates = result["query"]["pages"]
             .as_object()
-            .ok_or(anyhow!("'query.pages' not an object in API response"))?;
+            .ok_or_else(|| anyhow!("'query.pages' not an object in API response"))?;
         for (_template_id, template) in templates {
             let pages = template["transcludedin"]
                 .as_array()
-                .ok_or(anyhow!("'transcludedin' not an array in API response"))?;
+                .ok_or_else(|| anyhow!("'transcludedin' not an array in API response"))?;
             let pages: Vec<PageToProcess> = pages
                 .iter()
                 .filter_map(|page| {

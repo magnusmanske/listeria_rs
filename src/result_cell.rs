@@ -66,21 +66,17 @@ impl ResultCell {
         self.parts = parts;
     }
 
-    pub async fn localize_item_links_in_parts(
+    pub fn localize_item_links_in_parts(
         parts: &mut [PartWithReference],
         ecw: &EntityContainerWrapper,
         wiki: &str,
         language: &str,
     ) {
-        let futures: Vec<_> = parts
-            .iter_mut()
-            .map(|part_with_reference| {
-                part_with_reference
-                    .part_mut()
-                    .localize_item_links(ecw, wiki, language)
-            })
-            .collect();
-        futures::future::join_all(futures).await;
+        for part_with_reference in parts.iter_mut() {
+            part_with_reference
+                .part_mut()
+                .localize_item_links(ecw, wiki, language);
+        }
     }
 
     pub async fn as_tabbed_data(
@@ -116,7 +112,9 @@ impl ResultCell {
         if self.deduplicate_parts {
             parts = Self::do_deduplicate_parts(&parts);
         }
-        self.get_cell_prefix(list) + &parts.join("<br/>")
+        let mut ret = self.get_cell_prefix(list);
+        ret.push_str(&parts.join("<br/>"));
+        ret
     }
 
     /// The underlying data values of this cell, joined like the rendered

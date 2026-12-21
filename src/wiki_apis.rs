@@ -212,14 +212,14 @@ impl WikiApis {
         let q = self.config.get_template_start_q();
         let api = self.config.get_default_wbapi()?;
         let start_template_entity = self.load_entity_from_id(api, q).await?;
-        let current_wikis: Vec<String> = Self::get_all_wikis_with_template(start_template_entity);
+        let current_wikis: Vec<String> = Self::get_all_wikis_with_template(&start_template_entity);
         Ok(current_wikis)
     }
 
     /// Returns the Wikidata item for a given template
     async fn load_entity_from_id(&self, api: &Arc<Api>, q: String) -> Result<Entity> {
         let entity_container = EntityContainer::new();
-        let to_load = vec![q.to_owned()];
+        let to_load = vec![q.clone()];
         if let Err(e) = entity_container.load_entities(api, &to_load).await {
             return Err(anyhow!("{q} item not found on Wikidata: {e}"));
         }
@@ -312,7 +312,7 @@ impl WikiApis {
     }
 
     /// Returns the a list of all wikis with a start template
-    fn get_all_wikis_with_template(entity: Entity) -> Vec<String> {
+    fn get_all_wikis_with_template(entity: &Entity) -> Vec<String> {
         entity
             .sitelinks()
             .iter()

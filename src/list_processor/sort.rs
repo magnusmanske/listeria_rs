@@ -35,7 +35,7 @@ impl super::ListProcessor {
                     SnakDataType::String,
                 ),
                 SortMode::Property(prop) => {
-                    let datatype = list.ecw().get_datatype_for_property(prop).await;
+                    let datatype = list.ecw().get_datatype_for_property(prop);
                     (
                         Self::collect_sortkeys(list, |row| {
                             row.get_sortkey_prop(prop, list, &datatype)
@@ -144,7 +144,7 @@ impl super::ListProcessor {
             rows.sort_by(|(a, a_keys), (b, b_keys)| {
                 for (colnum, datatype) in datatypes.iter().enumerate() {
                     let ordering =
-                        ResultRow::compare_values(&a_keys[colnum], &b_keys[colnum], datatype);
+                        ResultRow::compare_values(&a_keys[colnum], &b_keys[colnum], *datatype);
                     if ordering != Ordering::Equal {
                         return ordering;
                     }

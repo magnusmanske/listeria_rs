@@ -12,7 +12,7 @@ use futures::future::join_all;
 use wikimisc::wikibase::entity::EntityTrait;
 
 impl ResultCellPart {
-    fn tabbed_string_safe(s: String) -> String {
+    fn tabbed_string_safe(s: &str) -> String {
         let mut ret = s.replace(['\n', '\t'], " ");
 
         // limit string to ~400 bytes max. Use the largest char boundary at or
@@ -72,7 +72,7 @@ impl ResultCellPart {
         list: &impl RenderContext,
         title: &str,
         label: &str,
-        link_target: &LinkTarget,
+        link_target: LinkTarget,
     ) -> String {
         let start = if matches!(link_target, LinkTarget::Category) {
             "[[:"
@@ -93,7 +93,7 @@ impl ResultCellPart {
         }
     }
 
-    async fn as_wikitext_location(
+    fn as_wikitext_location(
         list: &impl RenderContext,
         loc_info: &LocationInfo,
         rownum: usize,
@@ -111,8 +111,7 @@ impl ResultCellPart {
             Some(id) => {
                 let l = list
                     .ecw()
-                    .get_entity_label_with_fallback(id, list.language())
-                    .await;
+                    .get_entity_label_with_fallback(id, list.language());
                 if l == *id { None } else { Some(l) }
             }
             None => None,
@@ -199,7 +198,7 @@ impl ResultCellPart {
                 }
                 _ => None,
             })
-            .unwrap_or_else(|| text.to_string())
+            .unwrap_or_else(|| text.clone())
     }
 
     /// Renders the underlying data value of this part as plain text, without
@@ -270,19 +269,18 @@ impl ResultCellPart {
                 // entity (the common case) see the same output as before.
                 let label = list
                     .ecw()
-                    .get_entity_label_with_fallback(id, list.language())
-                    .await;
+                    .get_entity_label_with_fallback(id, list.language());
                 format!("[[EntitySchema:{id}|{label}]]")
             }
             ResultCellPart::LocalLink(link_info) => Self::as_wikitext_local_link(
                 list,
                 &link_info.page,
                 &link_info.label,
-                &link_info.target,
+                link_info.target,
             ),
             ResultCellPart::Time(time, _year) => time.clone(),
             ResultCellPart::Location(loc_info) => {
-                Self::as_wikitext_location(list, loc_info, rownum).await
+                Self::as_wikitext_location(list, loc_info, rownum)
             }
             ResultCellPart::File(file) => Self::as_wikitext_file(list, file, colnum),
             ResultCellPart::Uri(url) => Self::uri_to_wikitext(url),
@@ -295,14 +293,12 @@ impl ResultCellPart {
             }
             ResultCellPart::AutoDesc(ad) => ad.desc().unwrap_or_default().to_string(),
             ResultCellPart::Quantity(amount, unit_id) => {
-                self.as_wikitext_quantity(list, *amount, unit_id.as_deref())
-                    .await
+                Self::as_wikitext_quantity(list, *amount, unit_id.as_deref())
             }
         }
     }
 
-    async fn as_wikitext_quantity(
-        &self,
+    fn as_wikitext_quantity(
         list: &impl RenderContext,
         amount: f64,
         unit_id: Option<&str>,
@@ -312,12 +308,9 @@ impl ResultCellPart {
             Some(uid) => {
                 let ecw = list.ecw();
                 // Prefer the unit symbol over the label (issue #174).
-                let unit = match ecw.get_unit_symbol(uid, list.language()).await {
+                let unit = match ecw.get_unit_symbol(uid, list.language()) {
                     Some(symbol) => symbol,
-                    None => {
-                        ecw.get_entity_label_with_fallback(uid, list.language())
-                            .await
-                    }
+                    None => ecw.get_entity_label_with_fallback(uid, list.language()),
                 };
                 format!("{amount_str} {unit}")
             }
@@ -331,7 +324,7 @@ impl ResultCellPart {
         rownum: usize,
         colnum: usize,
     ) -> String {
-        Self::tabbed_string_safe(self.as_wikitext(list, rownum, colnum).await)
+        Self::tabbed_string_safe(&self.as_wikitext(list, rownum, colnum).await)
     }
 
     fn render_entity_link(
@@ -378,48 +371,48 @@ mod tests {
     #[test]
     fn test_tabbed_string_safe_removes_newlines() {
         let input = "line1\nline2\nline3".to_string();
-        let result = ResultCellPart::tabbed_string_safe(input);
+        let result = ResultCellPart::tabbed_string_safe(&input);
         assert_eq!(result, "line1 line2 line3");
     }
 
     #[test]
     fn test_tabbed_string_safe_removes_tabs() {
         let input = "col1\tcol2\tcol3".to_string();
-        let result = ResultCellPart::tabbed_string_safe(input);
+        let result = ResultCellPart::tabbed_string_safe(&input);
         assert_eq!(result, "col1 col2 col3");
     }
 
     #[test]
     fn test_tabbed_string_safe_removes_both() {
         let input = "line1\tcol1\nline2\tcol2".to_string();
-        let result = ResultCellPart::tabbed_string_safe(input);
+        let result = ResultCellPart::tabbed_string_safe(&input);
         assert_eq!(result, "line1 col1 line2 col2");
     }
 
     #[test]
     fn test_tabbed_string_safe_short_string() {
         let input = "short string".to_string();
-        let result = ResultCellPart::tabbed_string_safe(input);
+        let result = ResultCellPart::tabbed_string_safe(&input);
         assert_eq!(result, "short string");
     }
 
     #[test]
     fn test_tabbed_string_safe_long_string_truncated() {
         let input = "a".repeat(500);
-        let result = ResultCellPart::tabbed_string_safe(input);
+        let result = ResultCellPart::tabbed_string_safe(&input);
         assert_eq!(result.len(), 380);
     }
 
     #[test]
     fn test_tabbed_string_safe_exactly_380() {
         let input = "b".repeat(380);
-        let result = ResultCellPart::tabbed_string_safe(input);
+        let result = ResultCellPart::tabbed_string_safe(&input);
         assert_eq!(result.len(), 380);
     }
 
     #[test]
     fn test_tabbed_string_safe_empty() {
-        let result = ResultCellPart::tabbed_string_safe(String::new());
+        let result = ResultCellPart::tabbed_string_safe("");
         assert_eq!(result, "");
     }
 
@@ -431,7 +424,7 @@ mod tests {
         // boundary and leaves a valid UTF-8 string <= 380 bytes.
         let input = "€".repeat(130);
         assert_eq!(input.len(), 390);
-        let result = ResultCellPart::tabbed_string_safe(input);
+        let result = ResultCellPart::tabbed_string_safe(&input);
         assert!(result.len() <= 380);
         // Confirm the result is still valid UTF-8 (it is, because it's a
         // String, but also make sure none of the '€' characters were cut off

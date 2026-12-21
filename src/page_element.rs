@@ -74,7 +74,7 @@ impl PageElement {
         }
     }
 
-    async fn build_page_element(
+    fn build_page_element(
         text: &str,
         match_start: regex::Match<'_>,
         match_end: regex::Match<'_>,
@@ -102,25 +102,25 @@ impl PageElement {
             } else {
                 Self::extract_text_segment(text, match_end.end(), text.len())?
             },
-            list: ListeriaList::new(template, page.page_params()).await.ok()?,
+            list: ListeriaList::new(template, page.page_params()).ok()?,
             is_just_text: false,
             wrote_tabbed_data: false,
             migration_applied: false,
         })
     }
 
-    pub async fn new_from_text(text: &str, page: &ListeriaPage) -> Option<Self> {
+    pub fn new_from_text(text: &str, page: &ListeriaPage) -> Option<Self> {
         let (seperator_start, seperator_end) = Self::get_start_stop_separators(page)?;
 
         let (match_start, match_end, single_template) =
-            match Self::matches_from_separators(seperator_start, text, seperator_end) {
+            match Self::matches_from_separators(&seperator_start, text, &seperator_end) {
                 Ok(value) => value,
                 Err(value) => return value,
             };
 
         let remaining =
             Self::new_from_text_remaining(single_template, text, match_start, match_end)?;
-        let template_start_end_bytes = Self::get_template_end(remaining)? + match_start.end();
+        let template_start_end_bytes = Self::get_template_end(&remaining)? + match_start.end();
 
         let template_text =
             Self::extract_template_text(text, &match_start, template_start_end_bytes)?;
@@ -135,10 +135,9 @@ impl PageElement {
             template,
             page,
         )
-        .await
     }
 
-    pub async fn new_just_text(text: &str, page: &ListeriaPage) -> Result<Self> {
+    pub fn new_just_text(text: &str, page: &ListeriaPage) -> Result<Self> {
         let template = Template::default();
         Ok(Self {
             before: text.to_string(),
@@ -146,7 +145,7 @@ impl PageElement {
             _inside: String::new(),
             template_end: String::new(),
             after: String::new(),
-            list: ListeriaList::new(template, page.page_params()).await?,
+            list: ListeriaList::new(template, page.page_params())?,
             is_just_text: true,
             wrote_tabbed_data: false,
             migration_applied: false,
@@ -297,7 +296,7 @@ impl PageElement {
         self.list.template_params().freq()
     }
 
-    fn get_template_end(text: String) -> Option<usize> {
+    const fn get_template_end(text: &str) -> Option<usize> {
         let mut pos: usize = 0;
         let mut curly_braces_open: usize = 2;
         let tv = text.as_bytes();
@@ -325,13 +324,13 @@ impl PageElement {
             .config()
             .get_local_template_title_end(page.wiki())
             .ok()?;
-        let pattern_string_start = page.config().pattern_string_start().to_string()
-        + &start_template.replace(' ', "[ _]")
+        let mut pattern_string_start = page.config().pattern_string_start().to_string();
+        pattern_string_start.push_str(&start_template.replace(' ', "[ _]"));
         //+ r#")\s*\|"#; // New version
-        + r#"[^\|]*)"#;
-        let pattern_string_end = page.config().pattern_string_end().to_string()
-            + &end_template.replace(' ', "[ _]")
-            + r#")(\s*\}\})"#;
+        pattern_string_start.push_str(r#"[^\|]*)"#);
+        let mut pattern_string_end = page.config().pattern_string_end().to_string();
+        pattern_string_end.push_str(&end_template.replace(' ', "[ _]"));
+        pattern_string_end.push_str(r#")(\s*\}\})"#);
         let seperator_start: Regex = RegexBuilder::new(&pattern_string_start)
             .multi_line(true)
             .dot_matches_new_line(true)
@@ -348,11 +347,11 @@ impl PageElement {
     }
 
     #[allow(clippy::result_large_err)]
-    fn matches_from_separators(
-        seperator_start: Regex,
-        text: &str,
-        seperator_end: Regex,
-    ) -> Result<(regex::Match<'_>, regex::Match<'_>, bool), Option<PageElement>> {
+    fn matches_from_separators<'a>(
+        seperator_start: &Regex,
+        text: &'a str,
+        seperator_end: &Regex,
+    ) -> Result<(regex::Match<'a>, regex::Match<'a>, bool), Option<PageElement>> {
         let match_start = seperator_start.find(text).ok_or(None)?;
         let (match_end, single_template) = seperator_end
             .find_at(text, match_start.start())
@@ -410,49 +409,49 @@ mod tests {
     #[test]
     fn test_get_template_end_simple() {
         let text = "param1|param2}}".to_string();
-        let result = PageElement::get_template_end(text);
+        let result = PageElement::get_template_end(&text);
         assert_eq!(result, Some(15));
     }
 
     #[test]
     fn test_get_template_end_nested_single() {
         let text = "param1|{{nested}}|param2}}".to_string();
-        let result = PageElement::get_template_end(text);
+        let result = PageElement::get_template_end(&text);
         assert_eq!(result, Some(26));
     }
 
     #[test]
     fn test_get_template_end_nested_multiple() {
         let text = "param1|{{nested1|{{nested2}}}}|param2}}".to_string();
-        let result = PageElement::get_template_end(text);
+        let result = PageElement::get_template_end(&text);
         assert_eq!(result, Some(39));
     }
 
     #[test]
     fn test_get_template_end_deep_nesting() {
         let text = "a|{{b|{{c|{{d}}}}}}|e}}".to_string();
-        let result = PageElement::get_template_end(text);
+        let result = PageElement::get_template_end(&text);
         assert_eq!(result, Some(23));
     }
 
     #[test]
     fn test_get_template_end_unbalanced_missing_close() {
         let text = "param1|{{nested|param2".to_string();
-        let result = PageElement::get_template_end(text);
+        let result = PageElement::get_template_end(&text);
         assert_eq!(result, None);
     }
 
     #[test]
     fn test_get_template_end_unbalanced_extra_open() {
         let text = "param1|{{{extra}}".to_string();
-        let result = PageElement::get_template_end(text);
+        let result = PageElement::get_template_end(&text);
         assert_eq!(result, None);
     }
 
     #[test]
     fn test_get_template_end_empty() {
         let text = "}}".to_string();
-        let result = PageElement::get_template_end(text);
+        let result = PageElement::get_template_end(&text);
         assert_eq!(result, Some(2));
     }
 
@@ -460,21 +459,21 @@ mod tests {
     fn test_get_template_end_complex_with_pipes() {
         let text =
             "sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }|columns=label,P31}}".to_string();
-        let result = PageElement::get_template_end(text);
+        let result = PageElement::get_template_end(&text);
         assert_eq!(result, Some(69));
     }
 
     #[test]
     fn test_get_template_end_with_triple_braces() {
         let text = "param|{{{variable}}}}}".to_string();
-        let result = PageElement::get_template_end(text);
+        let result = PageElement::get_template_end(&text);
         assert_eq!(result, Some(22));
     }
 
     #[test]
     fn test_get_template_end_consecutive_opens_and_closes() {
         let text = "a|{{{{b}}}}|c}}".to_string();
-        let result = PageElement::get_template_end(text);
+        let result = PageElement::get_template_end(&text);
         assert_eq!(result, Some(15));
     }
 
@@ -558,7 +557,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = PageElement::matches_from_separators(sep_start, text, sep_end);
+        let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
         assert!(result.is_ok());
         let (match_start, match_end, single) = result.unwrap();
         assert_eq!(match_start.start(), 7);
@@ -578,7 +577,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = PageElement::matches_from_separators(sep_start, text, sep_end);
+        let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
         assert!(result.is_err());
         assert!(result.unwrap_err().is_none());
     }
@@ -595,7 +594,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = PageElement::matches_from_separators(sep_start, text, sep_end);
+        let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
         assert!(result.is_ok());
         let (match_start, match_end, single) = result.unwrap();
         assert_eq!(match_start.start(), match_end.start());
@@ -614,7 +613,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = PageElement::matches_from_separators(sep_start, text, sep_end);
+        let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
         assert!(result.is_ok());
         let (_, _, single) = result.unwrap();
         assert!(!single);
@@ -632,7 +631,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = PageElement::matches_from_separators(sep_start, text, sep_end);
+        let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
         assert!(result.is_ok());
     }
 
@@ -649,7 +648,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = PageElement::matches_from_separators(sep_start, text, sep_end);
+        let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
         assert!(result.is_ok());
         let (_, _, single) = result.unwrap();
         assert!(

@@ -35,7 +35,7 @@ pub enum LinksType {
 }
 
 impl LinksType {
-    pub fn new_from_string(s: String) -> Self {
+    pub fn new_from_string(s: &str) -> Self {
         match s.trim().to_uppercase().as_str() {
             "LOCAL" => Self::Local,
             "RED" => Self::Red,
@@ -405,7 +405,7 @@ impl TemplateParams {
     }
 
     pub fn autodesc(&self) -> Option<String> {
-        self.autodesc.to_owned()
+        self.autodesc.clone()
     }
 
     pub const fn one_row_per_item(&self) -> bool {
@@ -537,65 +537,32 @@ mod tests {
 
     #[test]
     fn test_links_type_new_from_string() {
-        assert_eq!(
-            LinksType::new_from_string("LOCAL".to_string()),
-            LinksType::Local
-        );
-        assert_eq!(
-            LinksType::new_from_string("local".to_string()),
-            LinksType::Local
-        );
-        assert_eq!(
-            LinksType::new_from_string("  local  ".to_string()),
-            LinksType::Local
-        );
+        assert_eq!(LinksType::new_from_string("LOCAL"), LinksType::Local);
+        assert_eq!(LinksType::new_from_string("local"), LinksType::Local);
+        assert_eq!(LinksType::new_from_string("  local  "), LinksType::Local);
+
+        assert_eq!(LinksType::new_from_string("RED"), LinksType::Red);
+        assert_eq!(LinksType::new_from_string("red"), LinksType::Red);
+
+        assert_eq!(LinksType::new_from_string("RED_ONLY"), LinksType::RedOnly);
+        assert_eq!(LinksType::new_from_string("red_only"), LinksType::RedOnly);
+
+        assert_eq!(LinksType::new_from_string("TEXT"), LinksType::Text);
+        assert_eq!(LinksType::new_from_string("text"), LinksType::Text);
 
         assert_eq!(
-            LinksType::new_from_string("RED".to_string()),
-            LinksType::Red
-        );
-        assert_eq!(
-            LinksType::new_from_string("red".to_string()),
-            LinksType::Red
-        );
-
-        assert_eq!(
-            LinksType::new_from_string("RED_ONLY".to_string()),
-            LinksType::RedOnly
-        );
-        assert_eq!(
-            LinksType::new_from_string("red_only".to_string()),
-            LinksType::RedOnly
-        );
-
-        assert_eq!(
-            LinksType::new_from_string("TEXT".to_string()),
-            LinksType::Text
-        );
-        assert_eq!(
-            LinksType::new_from_string("text".to_string()),
-            LinksType::Text
-        );
-
-        assert_eq!(
-            LinksType::new_from_string("REASONATOR".to_string()),
+            LinksType::new_from_string("REASONATOR"),
             LinksType::Reasonator
         );
         assert_eq!(
-            LinksType::new_from_string("reasonator".to_string()),
+            LinksType::new_from_string("reasonator"),
             LinksType::Reasonator
         );
 
         // Default fallback
-        assert_eq!(
-            LinksType::new_from_string("ALL".to_string()),
-            LinksType::All
-        );
-        assert_eq!(
-            LinksType::new_from_string("invalid".to_string()),
-            LinksType::All
-        );
-        assert_eq!(LinksType::new_from_string("".to_string()), LinksType::All);
+        assert_eq!(LinksType::new_from_string("ALL"), LinksType::All);
+        assert_eq!(LinksType::new_from_string("invalid"), LinksType::All);
+        assert_eq!(LinksType::new_from_string(""), LinksType::All);
     }
 
     #[test]

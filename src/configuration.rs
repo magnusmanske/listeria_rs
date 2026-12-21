@@ -447,7 +447,7 @@ impl Configuration {
 
     #[must_use]
     pub fn query_endpoint(&self) -> Option<String> {
-        self.query_endpoint.to_owned()
+        self.query_endpoint.clone()
     }
 
     pub fn sparql_prefix(&self) -> Option<&str> {
@@ -591,8 +591,7 @@ impl Configuration {
                 if let Some(s) = v.as_str() {
                     if s == "*" {
                         // All namespaces
-                        self.namespace_blocks
-                            .insert(k.to_string(), NamespaceGroup::All);
+                        self.namespace_blocks.insert(k.clone(), NamespaceGroup::All);
                     } else {
                         return Err(anyhow!(
                             "Unrecognized string value for namespace_blocks[{k}]:{v}"
@@ -608,7 +607,7 @@ impl Configuration {
                         .filter_map(|x| x.try_into().ok())
                         .collect();
                     self.namespace_blocks
-                        .insert(k.to_string(), NamespaceGroup::List(nsids));
+                        .insert(k.clone(), NamespaceGroup::List(nsids));
                 }
             }
         }
@@ -813,11 +812,11 @@ impl Configuration {
     ) -> Result<HashMap<String, String>> {
         let entity = entities
             .get_entity(q)
-            .ok_or(anyhow!("Entity {q} not found"))?;
+            .ok_or_else(|| anyhow!("Entity {q} not found"))?;
         match entity.sitelinks() {
             Some(sl) => Ok(sl
                 .iter()
-                .map(|s| (s.site().to_string(), s.title().to_string()))
+                .map(|s| (s.site().clone(), s.title().clone()))
                 .collect()),
             None => Err(anyhow!("No sitelink in {q}")),
         }
@@ -849,7 +848,7 @@ impl Configuration {
     }
 
     pub fn main_item_prefix(&self) -> String {
-        self.main_item_prefix.to_owned()
+        self.main_item_prefix.clone()
     }
 
     pub const fn get_max_mw_apis_per_wiki(&self) -> &Option<usize> {
@@ -925,7 +924,7 @@ impl Configuration {
         &self.location_regions
     }
 
-    pub async fn wbapi_login(&mut self, key: &str) -> bool {
+    pub fn wbapi_login(&mut self, key: &str) -> bool {
         let oauth2_token = self.oauth2_token().to_owned();
         match self.wb_apis.get_mut(key) {
             Some(api) => {
@@ -1077,7 +1076,7 @@ impl Configuration {
             .unwrap_or_default()
             .to_string();
         if j["mysql"].is_object() {
-            self.mysql = Some(j["mysql"].to_owned());
+            self.mysql = Some(j["mysql"].clone());
         }
 
         if let Some(o) = j["apis"].as_object() {

@@ -5,6 +5,7 @@ use anyhow::Result;
 use axum::{Router, extract::State, response::Html, routing::get};
 use std::{
     collections::HashMap,
+    fmt::Write as _,
     net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
@@ -70,17 +71,20 @@ impl StatusServer {
     fn build_status_card(stats: &ServerStatistics) -> String {
         let mut html = String::new();
         html += r#"<div class="card"><div class="card-body"><h5 class="card-title">Listeria status</h5>"#;
-        html += &format!(
+        let _ = write!(
+            html,
             "<p class='card-text'>Uptime: {} days, {} hours, {} minutes, {} seconds</p>",
             stats.uptime_days, stats.uptime_hours, stats.uptime_minutes, stats.uptime_seconds
         );
         if let Some(event) = stats.last_event {
-            html += &format!(
+            let _ = write!(
+                html,
                 "<p class='card-text'>Last page check: {} seconds ago</p>",
                 event.as_secs()
             );
         }
-        html += &format!(
+        let _ = write!(
+            html,
             "<p class='card-text'>Total pages: {}</p>",
             stats.total_pages
         );
@@ -94,7 +98,7 @@ impl StatusServer {
         html += "<p class='card-text'><table class='table table-striped'>";
         html += "<thead><tr><th>Status</th><th>Count</th></tr></thead><tbody>";
         for (status, count) in statistics.iter() {
-            html += &format!("<tr><td>{status}</td><td>{count}</td></tr>");
+            let _ = write!(html, "<tr><td>{status}</td><td>{count}</td></tr>");
         }
         html += "</tbody></table></p></div></div>";
         html
@@ -121,7 +125,8 @@ impl StatusServer {
                     }
                     None => escape::html(page).into_owned(),
                 };
-                html += &format!(
+                let _ = write!(
+                    html,
                     "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
                     link,
                     escape::html(result.result()),

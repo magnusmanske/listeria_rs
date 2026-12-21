@@ -141,23 +141,7 @@ impl ListeriaBot for ListeriaBotWikidata {
     }
 
     async fn run_single_bot(&self, page: PageToProcess) -> Result<WikiPageResult> {
-        let bot = match self.create_bot_for_wiki(page.wiki()).await {
-            Some(bot) => bot.to_owned(),
-            None => {
-                self.pagestatus
-                    .update_page_status(
-                        page.title(),
-                        page.wiki(),
-                        "FAIL",
-                        &format!("No such wiki: {}", page.wiki()),
-                    )
-                    .await?;
-                return Err(anyhow!(
-                    "ListeriaBot::run_single_bot: No such wiki '{}'",
-                    page.wiki()
-                ));
-            }
-        };
+        let bot = self.create_bot_for_wiki(page.wiki());
         let mut wpr = bot.process_page(page.title(), Some(page.id())).await;
         wpr.standardize_message();
         if wpr.result() == "RETRY" {
@@ -193,10 +177,9 @@ impl ListeriaBotWikidata {
             .await
     }
 
-    async fn create_bot_for_wiki(&self, wiki: &str) -> Option<ListeriaBotWiki> {
+    fn create_bot_for_wiki(&self, wiki: &str) -> ListeriaBotWiki {
         if let Some(bot) = self.bot_per_wiki.get(wiki) {
-            let new_bot = bot.to_owned();
-            return Some(new_bot);
+            return bot.clone();
         }
         info!("Creating bot for {wiki}");
         // Cheap to construct — bot now holds an Arc<WikiApis> rather than an
@@ -205,7 +188,7 @@ impl ListeriaBotWikidata {
         let bot = ListeriaBotWiki::new(wiki, Arc::clone(&self.wiki_apis), self.config.clone());
         self.bot_per_wiki.insert(wiki.to_string(), bot.clone());
         info!("Created bot for {wiki}");
-        Some(bot)
+        bot
     }
 }
 

@@ -83,12 +83,11 @@ impl PageOperations {
         let mut ret = Vec::new();
         let mut again: bool = true;
         while again {
-            let mut element = match PageElement::new_from_text(&text, page).await {
+            let mut element = match PageElement::new_from_text(&text, page) {
                 Some(pe) => pe,
                 None => {
                     again = false;
                     PageElement::new_just_text(&text, page)
-                        .await
                         .map_err(|e| Self::fail(page, &e.to_string()))?
                 }
             };
@@ -110,7 +109,7 @@ impl PageOperations {
         if mode == "wikitext"
             && let Some(t) = page.page_params().simulated_text()
         {
-            return Ok(t.to_string());
+            return Ok(t.clone());
         }
 
         let mut params: HashMap<String, String> = [("action", "parse"), ("prop", mode)]
@@ -121,7 +120,7 @@ impl PageOperations {
         match page.page_params().simulated_text() {
             Some(t) => {
                 params.insert("title".to_string(), page.page_params().page().to_string());
-                params.insert("text".to_string(), t.to_string());
+                params.insert("text".to_string(), t.clone());
             }
             None => {
                 params.insert("page".to_string(), page.page_params().page().to_string());

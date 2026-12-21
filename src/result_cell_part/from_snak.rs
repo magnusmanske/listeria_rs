@@ -40,9 +40,7 @@ impl ResultCellPart {
             Value::Coordinate(v) => {
                 ResultCellPart::Location(LocationInfo::new(*v.latitude(), *v.longitude(), None))
             }
-            Value::MonoLingual(v) => {
-                ResultCellPart::Text(v.language().to_string() + ":" + v.text())
-            }
+            Value::MonoLingual(v) => ResultCellPart::Text(format!("{}:{}", v.language(), v.text())),
             Value::EntitySchema(v) => ResultCellPart::EntitySchema(v.id().to_string()),
         }
     }
