@@ -102,6 +102,16 @@ impl SandboxMode {
     }
 }
 
+impl std::fmt::Display for SandboxMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Off => "off",
+            Self::BestEffort => "best-effort",
+            Self::Require => "require",
+        })
+    }
+}
+
 /// The configured mode (`sandbox` in the config, or `sandbox.mode`), with
 /// `LISTERIA_SANDBOX` overriding it. Defaults to [`SandboxMode::BestEffort`].
 #[must_use]
@@ -371,25 +381,11 @@ pub fn apply(policy: &Policy) -> Result<SandboxStatus> {
         RulesetAttr, RulesetCreatedAttr, RulesetStatus, Scope,
     };
 
-    let abi = match status() {
-        SandboxSupport::Available { effective_abi, .. } => ABI::from(i32::from(effective_abi)),
-        SandboxSupport::NotEnabled
-        | SandboxSupport::NotImplemented
-        | SandboxSupport::UnsupportedPlatform
-        | SandboxSupport::Failed => return Ok(SandboxStatus::NotEnforced),
-    };
-    if abi == ABI::Unsupported {
-        return Ok(SandboxStatus::NotEnforced);
-    }
-
-    let mut ruleset = Ruleset::default().handle_access(AccessFs::from_all(abi))?;
-    if abi >= ABI::V4 {
-        ruleset = ruleset.handle_access(AccessNet::from_all(abi))?;
-    }
-    if abi >= ABI::V6 {
-        ruleset = ruleset.scope(Scope::Signal | Scope::AbstractUnixSocket)?;
-    }
-    let mut ruleset = ruleset.create()?;
+    let mut ruleset = Ruleset::default()
+        .handle_access(AccessFs::from_all(ABI::V10))?
+        .handle_access(AccessNet::from_all(ABI::V10))?
+        .scope(Scope::from_all(ABI::V10))?
+        .create()?;
 
     for path in &policy.read_only {
         let fd = match PathFd::new(path) {
@@ -407,18 +403,14 @@ pub fn apply(policy: &Policy) -> Result<SandboxStatus> {
         ruleset = ruleset.add_rule(PathBeneath::new(fd, access))?;
     }
 
-    if abi >= ABI::V4 {
-        for port in &policy.connect_tcp {
-            ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::ConnectTcp))?;
-        }
-        for port in &policy.bind_tcp {
-            ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::BindTcp))?;
-        }
+    for port in &policy.connect_tcp {
+        ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::ConnectTcp))?;
     }
-    if abi >= ABI::V10 {
-        for port in &policy.send_udp {
-            ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::ConnectSendUdp))?;
-        }
+    for port in &policy.bind_tcp {
+        ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::BindTcp))?;
+    }
+    for port in &policy.send_udp {
+        ruleset = ruleset.add_rule(NetPort::new(*port, AccessNet::ConnectSendUdp))?;
     }
 
     let status = ruleset.no_new_privs(true).restrict_self()?;

@@ -3,12 +3,12 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use listeria::{
     configuration::Configuration,
     main_commands::MainCommands,
-    sandbox::{self, SandboxSupport},
+    sandbox::{self, SandboxMode, SandboxStatus, SandboxSupport},
     telemetry,
 };
 use serde_json::Value;
@@ -52,10 +52,54 @@ impl Commands {
             Self::UpdateWikis | Self::LoadTestEntities | Self::Page { .. } => None,
         }
     }
+
+    /// The subcommand as the sandbox sees it.
+    const fn sandbox_command(&self) -> sandbox::Command {
+        match self {
+            Self::UpdateWikis => sandbox::Command::UpdateWikis,
+            Self::LoadTestEntities => sandbox::Command::LoadTestEntities,
+            Self::Page { .. } => sandbox::Command::Page,
+            Self::Wikidata => sandbox::Command::Wikidata,
+            Self::SingleWiki { .. } => sandbox::Command::SingleWiki,
+            Self::Webserver => sandbox::Command::Webserver,
+        }
+    }
+}
+
+/// Applies the configured sandbox and returns how far it was enforced.
+fn apply_sandbox(
+    json: &Value,
+    command: &Commands,
+    env: &sandbox::Environment,
+    mode: SandboxMode,
+) -> Result<SandboxStatus> {
+    if mode == SandboxMode::Off {
+        log::info!("Sandbox: off");
+        return Ok(SandboxStatus::NotEnforced);
+    }
+    let policy = sandbox::policy(json, command.sandbox_command(), env);
+    let status = match sandbox::apply(&policy) {
+        Ok(status) => status,
+        Err(error) if mode == SandboxMode::BestEffort => {
+            log::warn!("Sandbox: could not be applied: {error:#}");
+            SandboxStatus::NotEnforced
+        }
+        Err(error) => return Err(error.context("Required sandbox could not be applied")),
+    };
+    log::info!("Sandbox ({mode}): {status}");
+    if mode == SandboxMode::Require && status != SandboxStatus::FullyEnforced {
+        bail!("Sandbox is required but {status}; refusing to start");
+    }
+    Ok(status)
 }
 
 /// Runs the selected command inside the runtime.
-async fn run(cli: Args, json: Value, sandbox_support: SandboxSupport) -> Result<()> {
+async fn run(
+    cli: Args,
+    json: Value,
+    sandbox_support: SandboxSupport,
+    sandbox_status: SandboxStatus,
+) -> Result<()> {
     let config = Configuration::new_from_json(json).await?;
 
     let config = match cli.cmd.service_component() {
@@ -70,6 +114,7 @@ async fn run(cli: Args, json: Value, sandbox_support: SandboxSupport) -> Result<
     };
 
     telemetry::set_sandbox_abi(sandbox_support.abi());
+    telemetry::set_sandbox_status(sandbox_status);
 
     let mut main = MainCommands {
         config: Arc::new(config),
@@ -97,10 +142,15 @@ fn main() -> Result<()> {
 
     let json = Configuration::read_json(&cli.config)?;
 
+    let env = sandbox::Environment::from_process();
+    let env_override = std::env::var("LISTERIA_SANDBOX").ok();
+    let mode = sandbox::mode_from(&json, env_override.as_deref());
+    let sandbox_status = apply_sandbox(&json, &cli.cmd, &env, mode)?;
+
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let task = runtime.spawn(run(cli, json, sandbox_support));
+    let task = runtime.spawn(run(cli, json, sandbox_support, sandbox_status));
     match runtime.block_on(task) {
         Ok(result) => result,
         Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),

@@ -9,6 +9,7 @@
 //! label by page or wiki.
 
 use crate::configuration::Configuration;
+use crate::sandbox::SandboxStatus;
 use crate::secret::Secret;
 use crate::wiki_page_result::PageStatus;
 use serde::Deserialize;
@@ -117,6 +118,17 @@ pub fn set_sandbox_abi(abi: u8) {
     gauge!("listeria_sandbox_abi").set(f64::from(abi));
 }
 
+/// Sets `listeria_sandbox_enforced`: 0 when not enforced or disabled, 1 when
+/// partially enforced, 2 when fully enforced.
+pub fn set_sandbox_status(status: SandboxStatus) {
+    let level = match status {
+        SandboxStatus::FullyEnforced => 2.0,
+        SandboxStatus::PartiallyEnforced => 1.0,
+        SandboxStatus::NotEnforced => 0.0,
+    };
+    gauge!("listeria_sandbox_enforced").set(level);
+}
+
 /// Counts a page being processed in `listeria_bots_running` for as long as it lives.
 #[derive(Debug)]
 pub struct RunningBot(());
@@ -149,6 +161,7 @@ mod tests {
         record_circuit_breaker_trip(BREAKER_SPARQL);
         set_max_threads(8);
         set_sandbox_abi(0);
+        set_sandbox_status(SandboxStatus::NotEnforced);
         drop(RunningBot::start());
     }
 }
