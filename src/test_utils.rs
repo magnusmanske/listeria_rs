@@ -1,11 +1,13 @@
 //! Shared test utilities — only compiled in test builds.
 //!
-//! Provides an in-process mock MediaWiki API, and process-global caches for
-//! expensive-to-construct objects (`Api`, `Configuration`) so each object is
-//! initialised at most once per test run regardless of how many test modules
-//! request it. Nothing here needs the network or a local `config.json`.
+//! Provides an in-process mock MediaWiki API, a process-global cache for the
+//! expensive-to-construct `Configuration`, and builders for the common test
+//! page and list. Nothing here needs the network or a local `config.json`.
 
 use crate::configuration::Configuration;
+use crate::listeria_list::ListeriaList;
+use crate::page_params::PageParams;
+use crate::template::Template;
 use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
 use tokio::sync::OnceCell;
@@ -108,6 +110,41 @@ pub async fn cached_config() -> Arc<Configuration> {
 /// A clone of [`cached_config`], for tests that adjust the configuration.
 pub async fn cached_config_clone() -> Configuration {
     (*cached_config().await).clone()
+}
+
+/// `PageParams` for the test page `Test:Page`, backed by the mock API.
+///
+/// # Panics
+///
+/// Panics if the test page parameters cannot be built.
+pub async fn test_page_params() -> PageParams {
+    let api = cached_api("https://www.wikidata.org/w/api.php").await;
+    PageParams::new(cached_config().await, api, "Test:Page".to_string())
+        .await
+        .expect("test page params")
+}
+
+/// A `ListeriaList` whose template text is `template_text`.
+///
+/// # Panics
+///
+/// Panics if the template or list cannot be built.
+pub async fn test_list_with_template(template_text: &str) -> ListeriaList {
+    let page_params = Arc::new(test_page_params().await);
+    let template = Template::new_from_params(template_text).expect("test template");
+    ListeriaList::new(template, page_params).expect("test list")
+}
+
+/// A `ListeriaList` with the default item-only test template.
+///
+/// # Panics
+///
+/// Panics if the test list cannot be built.
+pub async fn test_list() -> ListeriaList {
+    test_list_with_template(
+        "{{Wikidata list|columns=item|sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }}}",
+    )
+    .await
 }
 
 fn language_for_wiki(wiki: &str) -> &'static str {

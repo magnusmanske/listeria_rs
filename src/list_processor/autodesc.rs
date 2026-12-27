@@ -77,27 +77,24 @@ impl super::ListProcessor {
 #[cfg(test)]
 mod tests {
     use super::super::ListProcessor;
-    use crate::page_params::PageParams;
     use crate::result_cell::ResultCell;
     use crate::result_cell_part::{AutoDesc, PartWithReference, ResultCellPart};
     use crate::result_row::ResultRow;
-    use crate::template::Template;
     use std::collections::HashMap;
-    use std::sync::Arc;
 
     async fn make_list() -> crate::listeria_list::ListeriaList {
-        let api = crate::test_utils::cached_api("https://www.wikidata.org/w/api.php").await;
-        let config = crate::test_utils::cached_config().await;
-        let page_params = Arc::new(
-            PageParams::new(config, api, "Test:Page".to_string())
-                .await
-                .unwrap(),
-        );
-        let template = Template::new_from_params(
+        crate::test_utils::test_list_with_template(
             "columns=item|sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }}",
         )
-        .unwrap();
-        crate::listeria_list::ListeriaList::new(template, page_params).unwrap()
+        .await
+    }
+
+    fn make_cell(part: PartWithReference) -> ResultCell {
+        serde_json::from_value(serde_json::json!({
+            "parts": serde_json::to_value(vec![part]).unwrap(),
+            "wdedit_class": null
+        }))
+        .unwrap()
     }
 
     fn make_autodesc_cell(entity_id: &str) -> ResultCell {
@@ -106,13 +103,14 @@ mod tests {
             "desc": null
         }))
         .unwrap();
-        let part = PartWithReference::new(ResultCellPart::AutoDesc(ad), None);
-        serde_json::from_value(serde_json::json!({
-            "parts": serde_json::to_value(vec![part]).unwrap(),
-            "wdedit_class": null,
-            "deduplicate_parts": true
-        }))
-        .unwrap()
+        make_cell(PartWithReference::new(ResultCellPart::AutoDesc(ad), None))
+    }
+
+    fn make_text_cell(text: &str) -> ResultCell {
+        make_cell(PartWithReference::new(
+            ResultCellPart::Text(text.into()),
+            None,
+        ))
     }
 
     // ── collect_autodesc_entity_ids ────────────────────────────────────────
@@ -139,15 +137,8 @@ mod tests {
     #[tokio::test]
     async fn test_collect_autodesc_entity_ids_skips_non_autodesc_parts() {
         let mut list = make_list().await;
-        let text_part = PartWithReference::new(ResultCellPart::Text("hello".into()), None);
-        let cell: ResultCell = serde_json::from_value(serde_json::json!({
-            "parts": serde_json::to_value(vec![text_part]).unwrap(),
-            "wdedit_class": null,
-            "deduplicate_parts": true
-        }))
-        .unwrap();
         let mut row = ResultRow::new("Q1");
-        *row.cells_mut() = vec![cell];
+        *row.cells_mut() = vec![make_text_cell("hello")];
         *list.results_mut() = vec![row];
 
         let ids = ListProcessor::collect_autodesc_entity_ids(&list);
@@ -170,11 +161,7 @@ mod tests {
 
         let part = &list.results()[0].cells()[0].parts()[0];
         match part.part() {
-            ResultCellPart::AutoDesc(ad) => {
-                // The desc field is private; we verify indirectly that the
-                // function ran without error and the row is still present.
-                let _ = ad; // presence confirms the part is AutoDesc
-            }
+            ResultCellPart::AutoDesc(ad) => assert_eq!(ad.desc(), Some("a famous person")),
             other => panic!("Expected AutoDesc, got {other:?}"),
         }
     }
@@ -192,9 +179,11 @@ mod tests {
 
         ListProcessor::fill_autodesc_set_descriptions(&mut list, &autodescs);
 
-        // Row must still be there (function must not panic or drop rows)
-        assert_eq!(list.results().len(), 1);
-        assert_eq!(list.results()[0].cells()[0].parts().len(), 1);
+        let part = &list.results()[0].cells()[0].parts()[0];
+        match part.part() {
+            ResultCellPart::AutoDesc(ad) => assert_eq!(ad.desc(), None),
+            other => panic!("Expected AutoDesc, got {other:?}"),
+        }
     }
 
     #[tokio::test]
@@ -206,15 +195,8 @@ mod tests {
     #[tokio::test]
     async fn test_fill_autodesc_set_descriptions_non_autodesc_parts_unaffected() {
         let mut list = make_list().await;
-        let text_part = PartWithReference::new(ResultCellPart::Text("hello".into()), None);
-        let cell: ResultCell = serde_json::from_value(serde_json::json!({
-            "parts": serde_json::to_value(vec![text_part]).unwrap(),
-            "wdedit_class": null,
-            "deduplicate_parts": true
-        }))
-        .unwrap();
         let mut row = ResultRow::new("Q1");
-        *row.cells_mut() = vec![cell];
+        *row.cells_mut() = vec![make_text_cell("hello")];
         *list.results_mut() = vec![row];
 
         let mut autodescs = HashMap::new();

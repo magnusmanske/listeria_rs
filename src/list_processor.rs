@@ -31,89 +31,66 @@ pub struct ListProcessor;
 mod tests {
     use super::ListProcessor;
     use crate::listeria_list::ListeriaList;
-    use crate::page_params::PageParams;
-    use crate::template::Template;
-    use std::sync::Arc;
-
-    async fn create_test_list() -> ListeriaList {
-        let api = crate::test_utils::cached_api("https://www.wikidata.org/w/api.php").await;
-        let config = crate::test_utils::cached_config().await;
-        let page_params = PageParams::new(config, api, "Test:Page".to_string())
-            .await
-            .unwrap();
-        let page_params = Arc::new(page_params);
-
-        let template_text =
-            "{{Wikidata list|columns=item|sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }}}";
-        let template = Template::new_from_params(template_text).unwrap();
-
-        ListeriaList::new(template, page_params).unwrap()
-    }
-
-    #[test]
-    fn test_list_processor_is_debug() {
-        let _ = format!("{:?}", ListProcessor);
-    }
 
     #[tokio::test]
     async fn test_process_excess_files_with_empty_results() {
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let result = ListProcessor::process_excess_files(&mut list);
         assert!(result.is_ok());
     }
 
     #[tokio::test]
     async fn test_process_items_to_local_links_with_empty_results() {
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let result = ListProcessor::process_items_to_local_links(&mut list).await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
     async fn test_process_redlinks_only_not_redonly() {
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let result = ListProcessor::process_redlinks_only(&mut list).await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
     async fn test_process_sort_results_with_empty_results() {
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let result = ListProcessor::process_sort_results(&mut list).await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
     async fn test_process_reference_items_with_empty_results() {
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let result = ListProcessor::process_reference_items(&mut list).await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
     async fn test_fix_local_links_with_empty_results() {
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let result = ListProcessor::fix_local_links(&mut list);
         assert!(result.is_ok());
     }
 
     #[tokio::test]
     async fn test_fill_autodesc_with_empty_results() {
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let result = ListProcessor::fill_autodesc(&mut list).await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
     async fn test_process_assign_sections_none() {
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let result = ListProcessor::process_assign_sections(&mut list).await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
     async fn test_process_regions_with_empty_results() {
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let result = ListProcessor::process_regions(&mut list).await;
         assert!(result.is_ok());
     }
@@ -604,7 +581,7 @@ mod tests {
     async fn test_set_keep_flags_applies_to_all_rows() {
         use crate::result_row::ResultRow;
 
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         *list.results_mut() = vec![
             ResultRow::new("Q1"),
             ResultRow::new("Q2"),
@@ -624,7 +601,7 @@ mod tests {
     async fn test_assign_row_section_ids_all_rows_assigned() {
         use crate::result_row::ResultRow;
 
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         *list.results_mut() = vec![
             ResultRow::new("Q1"),
             ResultRow::new("Q2"),
@@ -662,7 +639,7 @@ mod tests {
     async fn test_assign_row_section_ids_length_mismatch_errors() {
         use crate::result_row::ResultRow;
 
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         *list.results_mut() = vec![
             ResultRow::new("Q1"),
             ResultRow::new("Q2"),
@@ -682,7 +659,7 @@ mod tests {
     async fn test_assign_row_section_ids_unknown_names_go_to_misc() {
         use crate::result_row::ResultRow;
 
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         *list.results_mut() = vec![
             ResultRow::new("Q1"),
             ResultRow::new("Q2"),
@@ -720,7 +697,7 @@ mod tests {
     async fn test_section_names_must_match_row_count() {
         use crate::result_row::ResultRow;
 
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let num_rows = 30;
         let mut rows = Vec::with_capacity(num_rows);
         for i in 0..num_rows {
@@ -760,7 +737,7 @@ mod tests {
     async fn test_empty_section_names_go_to_misc() {
         use crate::result_row::ResultRow;
 
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let num_rows = 30;
         let mut rows = Vec::with_capacity(num_rows);
         for i in 0..num_rows {
@@ -851,7 +828,7 @@ mod tests {
 
     async fn build_list_with_location_rows(rows: Vec<(&str, Vec<usize>)>) -> ListeriaList {
         use crate::result_row::ResultRow;
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let mut result_rows = Vec::new();
         for (entity_id, cell_specs) in rows {
             let mut row = ResultRow::new(entity_id);
@@ -940,7 +917,7 @@ mod tests {
         use crate::result_cell_part::{LocationInfo, PartWithReference, ResultCellPart};
         use crate::result_row::ResultRow;
 
-        let mut list = create_test_list().await;
+        let mut list = crate::test_utils::test_list().await;
         let mut row = ResultRow::new("Q42");
         let mut snaklist_cell = make_empty_cell();
 

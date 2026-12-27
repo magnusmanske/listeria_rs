@@ -601,6 +601,18 @@ mod tests {
         assert_eq!(e2.id(), "Q2");
     }
 
+    fn item_json(id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "type": "item",
+            "id": id,
+            "labels": {},
+            "descriptions": {},
+            "aliases": {},
+            "claims": {},
+            "sitelinks": {}
+        })
+    }
+
     /// Regression test for #167: `filter_ids` must skip already-loaded
     /// entities while preserving unloaded ones. The previous foyer-backed
     /// implementation could falsely report unloaded entities as cached
@@ -611,15 +623,7 @@ mod tests {
         let ecw = EntityContainerWrapper::new(5).unwrap();
 
         // Insert one entity directly via the JSON path (no network).
-        let json = serde_json::json!({
-            "type": "item",
-            "id": "Q42",
-            "labels": {},
-            "descriptions": {},
-            "aliases": {},
-            "claims": {},
-            "sitelinks": {}
-        });
+        let json = item_json("Q42");
         ecw.set_entity_from_json(&json).unwrap();
 
         let ids = vec![
@@ -644,38 +648,15 @@ mod tests {
 
         // Use IDs that are not in the test fixtures.
         for id in ["Q9999991", "Q9999992", "Q9999993"] {
-            let json = serde_json::json!({
-                "type": "item",
-                "id": id,
-                "labels": {},
-                "descriptions": {},
-                "aliases": {},
-                "claims": {},
-                "sitelinks": {}
-            });
-            ecw.set_entity_from_json(&json).unwrap();
+            ecw.set_entity_from_json(&item_json(id)).unwrap();
         }
         assert_eq!(ecw.len(), baseline + 3);
 
         // Re-inserting an existing ID does not double-count.
-        let json = serde_json::json!({
-            "type": "item",
-            "id": "Q9999991",
-            "labels": {},
-            "descriptions": {},
-            "aliases": {},
-            "claims": {},
-            "sitelinks": {}
-        });
-        ecw.set_entity_from_json(&json).unwrap();
+        ecw.set_entity_from_json(&item_json("Q9999991")).unwrap();
         assert_eq!(ecw.len(), baseline + 3);
     }
 
-    /// Regression test for #167: an entity inserted via `set_entity_from_json`
-    /// must be retrievable via `get_entity` afterwards, indefinitely. The
-    /// previous foyer-backed implementation evicted entries from RAM under
-    /// load and the disk-fallback path silently failed to return them,
-    /// causing the renderer to fall back to bare `[[Qxxx]]`.
     /// Regression test for #40: `gather_entities_and_external_properties` can
     /// return many duplicate IDs when the same entity appears in multiple rows
     /// (e.g. a popular subject "depicts" value shared by hundreds of paintings).
@@ -683,7 +664,7 @@ mod tests {
     /// the API is not flooded with thousands of identical IDs.
     #[test]
     fn test_gather_entities_returns_duplicates_caller_must_dedup() {
-        use crate::result_cell_part::{EntityInfo, PartWithReference, ResultCellPart};
+        use crate::result_cell_part::EntityInfo;
 
         // Build three parts that all reference the same entity (e.g. a shared "depicts" subject).
         let parts: Vec<PartWithReference> = vec![
@@ -712,6 +693,11 @@ mod tests {
         assert_eq!(deduped, vec!["Q100", "Q200"]);
     }
 
+    /// Regression test for #167: an entity inserted via `set_entity_from_json`
+    /// must be retrievable via `get_entity` afterwards, indefinitely. The
+    /// previous foyer-backed implementation evicted entries from RAM under
+    /// load and the disk-fallback path silently failed to return them,
+    /// causing the renderer to fall back to bare `[[Qxxx]]`.
     #[tokio::test]
     async fn test_inserted_entity_is_retrievable() {
         let ecw = EntityContainerWrapper::new(5).unwrap();

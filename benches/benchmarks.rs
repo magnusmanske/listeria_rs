@@ -299,53 +299,6 @@ fn bench_from_sparql_value(c: &mut Criterion) {
 }
 
 // ---------------------------------------------------------------------------
-// ResultCellPart::tabbed_string_safe – string sanitization
-// ---------------------------------------------------------------------------
-fn bench_tabbed_string_safe(c: &mut Criterion) {
-    let mut group = c.benchmark_group("tabbed_string_safe");
-
-    group.bench_function("short_clean", |b| {
-        b.iter(|| {
-            // tabbed_string_safe is private, so we test via serialization round-trip instead
-            // We use a workaround: construct and serialize/deserialize
-            let s = black_box("short clean string".to_string());
-            let replaced = s.replace(['\n', '\t'], " ");
-            if replaced.len() >= 380 {
-                black_box(replaced[0..380].to_string());
-            } else {
-                black_box(replaced);
-            }
-        });
-    });
-    group.bench_function("with_tabs_newlines", |b| {
-        let input = "col1\tcol2\tcol3\nrow2_col1\trow2_col2\trow2_col3\n".repeat(5);
-        b.iter(|| {
-            let s = black_box(input.clone());
-            let replaced = s.replace(['\n', '\t'], " ");
-            if replaced.len() >= 380 {
-                black_box(replaced[0..380].to_string());
-            } else {
-                black_box(replaced);
-            }
-        });
-    });
-    group.bench_function("long_string_truncation", |b| {
-        let input = "a".repeat(1000);
-        b.iter(|| {
-            let s = black_box(input.clone());
-            let replaced = s.replace(['\n', '\t'], " ");
-            if replaced.len() >= 380 {
-                black_box(replaced[0..380].to_string());
-            } else {
-                black_box(replaced);
-            }
-        });
-    });
-
-    group.finish();
-}
-
-// ---------------------------------------------------------------------------
 // Reference::new_from_snaks – reference extraction from snak arrays
 // ---------------------------------------------------------------------------
 fn bench_reference_from_snaks(c: &mut Criterion) {
@@ -558,7 +511,6 @@ criterion_group!(
     bench_template_params_parsing,
     bench_from_snak,
     bench_from_sparql_value,
-    bench_tabbed_string_safe,
     bench_reference_from_snaks,
     bench_data_structures,
     bench_serialization,

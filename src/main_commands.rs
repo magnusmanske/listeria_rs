@@ -559,166 +559,13 @@ mod tests {
         schedule.abort();
     }
 
-    use wiremock::matchers::{body_string_contains, method, path, query_param};
+    use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    async fn create_test_config() -> Arc<Configuration> {
-        crate::test_utils::cached_config().await
-    }
-
-    fn create_main_commands(config: Arc<Configuration>) -> MainCommands {
-        MainCommands { config }
-    }
-
-    /// Helper to create a mock API response for tokens
-    fn mock_token_response() -> ResponseTemplate {
-        ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "query": {
-                "tokens": {
-                    "csrftoken": "test_csrf_token+\\"
-                }
-            }
-        }))
-    }
-
-    /// Helper to create a mock API response for page info
-    fn mock_page_info_response(page_title: &str) -> ResponseTemplate {
-        ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "query": {
-                "pages": {
-                    "12345": {
-                        "pageid": 12345,
-                        "ns": 0,
-                        "title": page_title,
-                        "revisions": [{
-                            "contentformat": "text/x-wiki",
-                            "contentmodel": "wikitext",
-                            "slots": {
-                                "main": {
-                                    "*": "Test page content\n{{Wikidata list}}"
-                                }
-                            }
-                        }]
-                    }
-                }
-            }
-        }))
-    }
-
-    /// Helper to create a mock API response for SPARQL query (empty result)
-    fn mock_sparql_response() -> ResponseTemplate {
-        ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "head": {
-                "vars": ["item"]
-            },
-            "results": {
-                "bindings": []
-            }
-        }))
-    }
-
-    /// Helper to create a mock API response for page edit success
-    fn mock_edit_success_response() -> ResponseTemplate {
-        ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "edit": {
-                "result": "Success",
-                "pageid": 12345,
-                "title": "Test Page",
-                "contentmodel": "wikitext",
-                "oldrevid": 100,
-                "newrevid": 101
-            }
-        }))
-    }
-
-    #[tokio::test]
-    async fn test_update_page_with_mock_server() {
-        // Setup mock server
-        let mock_server = MockServer::start().await;
-        let api_url = format!("{}/w/api.php", mock_server.uri());
-
-        // Mock the token request
-        Mock::given(method("GET"))
-            .and(path("/w/api.php"))
-            .and(query_param("action", "query"))
-            .and(query_param("meta", "tokens"))
-            .respond_with(mock_token_response())
-            .mount(&mock_server)
-            .await;
-
-        // Mock the page content request
-        Mock::given(method("GET"))
-            .and(path("/w/api.php"))
-            .and(query_param("action", "query"))
-            .and(query_param("prop", "revisions"))
-            .respond_with(mock_page_info_response("Test Page"))
-            .mount(&mock_server)
-            .await;
-
-        // Mock the SPARQL endpoint if needed
-        Mock::given(method("POST"))
-            .and(path("/sparql"))
-            .respond_with(mock_sparql_response())
-            .mount(&mock_server)
-            .await;
-
-        // Mock the edit request (if page gets edited)
-        Mock::given(method("POST"))
-            .and(path("/w/api.php"))
-            .and(body_string_contains("action=edit"))
-            .respond_with(mock_edit_success_response())
-            .mount(&mock_server)
-            .await;
-
-        // Create test configuration
-        let config = create_test_config().await;
-        let main_commands = create_main_commands(config);
-
-        // Test update_page - Note: This will likely fail because update_page
-        // requires a full ListeriaPage setup which involves database and other dependencies
-        // This test demonstrates the wiremock setup, but may need mocking of other components
-        let result = main_commands.update_page("Test Page", &api_url).await;
-
-        // The result depends on the full implementation, but we've mocked the HTTP layer
-        // In a real scenario, you'd need to mock database and other external dependencies too
-        match result {
-            Ok(msg) => println!("Update succeeded: {}", msg),
-            Err(e) => println!("Update failed (expected due to dependencies): {}", e),
+    async fn test_main_commands() -> MainCommands {
+        MainCommands {
+            config: crate::test_utils::cached_config().await,
         }
-    }
-
-    #[tokio::test]
-    async fn test_update_page_token_request() {
-        let mock_server = MockServer::start().await;
-        let api_url = format!("{}/w/api.php", mock_server.uri());
-
-        // Mock the initial siteinfo request that Api::new makes
-        Mock::given(method("GET"))
-            .and(path("/w/api.php"))
-            .and(query_param("action", "query"))
-            .and(query_param("meta", "siteinfo"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "query": {
-                    "general": {
-                        "sitename": "Test Wiki"
-                    }
-                }
-            })))
-            .mount(&mock_server)
-            .await;
-
-        // Mock the token request
-        Mock::given(method("GET"))
-            .and(path("/w/api.php"))
-            .and(query_param("action", "query"))
-            .and(query_param("meta", "tokens"))
-            .respond_with(mock_token_response())
-            .mount(&mock_server)
-            .await;
-
-        // This will test that the API creation works with the mock server
-        let api = wikimisc::mediawiki::api::Api::new(&api_url).await;
-        assert!(api.is_ok(), "API should be created successfully");
     }
 
     #[tokio::test]
@@ -733,144 +580,19 @@ mod tests {
             .mount(&mock_server)
             .await;
 
-        let config = create_test_config().await;
-        let main_commands = create_main_commands(config);
-
-        // This should handle the error gracefully
-        let result = main_commands.update_page("Test Page", &api_url).await;
-
-        // We expect an error due to the 500 response
+        let result = test_main_commands()
+            .await
+            .update_page("Test Page", &api_url)
+            .await;
         assert!(result.is_err(), "Should return error for server failure");
     }
 
     #[tokio::test]
     async fn test_update_page_with_invalid_api_url() {
-        let config = create_test_config().await;
-        let main_commands = create_main_commands(config);
-
-        // Test with an invalid URL
-        let result = main_commands
+        let result = test_main_commands()
+            .await
             .update_page("Test Page", "http://127.0.0.1:1/api.php")
             .await;
-
         assert!(result.is_err(), "Should return error for invalid URL");
-    }
-
-    #[tokio::test]
-    async fn test_mock_api_page_content() {
-        let mock_server = MockServer::start().await;
-        let api_url = format!("{}/w/api.php", mock_server.uri());
-
-        // Mock the initial siteinfo request that Api::new makes
-        Mock::given(method("GET"))
-            .and(path("/w/api.php"))
-            .and(query_param("action", "query"))
-            .and(query_param("meta", "siteinfo"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "query": {
-                    "general": {
-                        "sitename": "Test Wiki"
-                    }
-                }
-            })))
-            .mount(&mock_server)
-            .await;
-
-        // Mock token request
-        Mock::given(method("GET"))
-            .and(path("/w/api.php"))
-            .and(query_param("action", "query"))
-            .and(query_param("meta", "tokens"))
-            .respond_with(mock_token_response())
-            .mount(&mock_server)
-            .await;
-
-        // Mock page content request
-        let page_title = "Sample Page";
-        Mock::given(method("GET"))
-            .and(path("/w/api.php"))
-            .and(query_param("action", "query"))
-            .and(query_param("prop", "revisions"))
-            .respond_with(mock_page_info_response(page_title))
-            .mount(&mock_server)
-            .await;
-
-        // Create API and verify it can fetch page info
-        let api = wikimisc::mediawiki::api::Api::new(&api_url)
-            .await
-            .expect("API should be created");
-
-        // This demonstrates that the mock server is working correctly
-        // The actual page operations would require more complex mocking
-        assert_eq!(
-            api.get_site_info_string("general", "sitename")
-                .unwrap_or_default(),
-            "Test Wiki"
-        );
-    }
-
-    #[tokio::test]
-    async fn test_process_page_with_mock() {
-        let mock_server = MockServer::start().await;
-        let server_url = mock_server.uri().replace("http://", "");
-
-        // Setup all necessary mocks
-        Mock::given(method("GET"))
-            .and(path("/w/api.php"))
-            .respond_with(mock_token_response())
-            .mount(&mock_server)
-            .await;
-
-        Mock::given(method("GET"))
-            .and(path("/w/api.php"))
-            .and(query_param("action", "query"))
-            .respond_with(mock_page_info_response("Test"))
-            .mount(&mock_server)
-            .await;
-
-        let config = create_test_config().await;
-        let main_commands = create_main_commands(config);
-
-        // This will likely fail due to other dependencies, but demonstrates the setup
-        let result = main_commands.process_page(&server_url, "Test").await;
-
-        // We're mainly testing that the function can be called and doesn't panic
-        match result {
-            Ok(_) => println!("Process page completed"),
-            Err(e) => println!("Expected error due to mocked environment: {}", e),
-        }
-    }
-
-    #[test]
-    fn test_main_commands_creation() {
-        // Test that MainCommands can be created with basic config
-        let config = Arc::new(Configuration::default());
-        let main_commands = MainCommands {
-            config: config.clone(),
-        };
-
-        assert!(Arc::ptr_eq(&main_commands.config, &config));
-    }
-
-    #[tokio::test]
-    async fn test_mock_server_setup() {
-        // Basic test to ensure wiremock is working
-        let mock_server = MockServer::start().await;
-
-        Mock::given(method("GET"))
-            .and(path("/test"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("Hello, World!"))
-            .mount(&mock_server)
-            .await;
-
-        let response = reqwest::get(format!("{}/test", mock_server.uri()))
-            .await
-            .expect("Request should succeed");
-
-        assert_eq!(response.status(), 200);
-        assert_eq!(
-            response.text().await.expect("Should have body"),
-            "Hello, World!"
-        );
     }
 }

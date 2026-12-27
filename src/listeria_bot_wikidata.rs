@@ -35,8 +35,8 @@ impl ListeriaBotWikidata {
         .await
     }
 
-    fn running_ids_string(&self) -> String {
-        let mut parts: Vec<String> = self.running.iter().map(|id| id.to_string()).collect();
+    fn running_ids_string(running: &DashSet<u64>) -> String {
+        let mut parts: Vec<String> = running.iter().map(|id| id.to_string()).collect();
         if parts.is_empty() {
             "0".to_string()
         } else {
@@ -97,7 +97,7 @@ impl ListeriaBot for ListeriaBotWikidata {
 
     /// Returns the next page to be processed.
     async fn prepare_next_single_page(&self) -> Result<PageToProcess> {
-        let ids = self.running_ids_string();
+        let ids = Self::running_ids_string(&self.running);
         info!(target: "lock", "Getting next page, without {ids}");
         // DEFERRED rows are pages whose processing hit an open circuit
         // breaker; they are cleared at bot startup, so during steady state
@@ -190,35 +190,13 @@ impl ListeriaBotWikidata {
 mod tests {
     use super::*;
 
-    // The priority logic now lives in PageStatusRepository and is tested there.
-    // These tests cover the running-ids helper that remains in this module.
-
     #[test]
-    fn test_running_ids_string_empty() {
-        // Can't build a full ListeriaBotWikidata without a DB, so test the
-        // logic directly via a local DashSet.
-        let running: DashSet<u64> = DashSet::new();
-        let ids = {
-            let mut parts: Vec<String> = running.iter().map(|id| id.to_string()).collect();
-            if parts.is_empty() {
-                "0".to_string()
-            } else {
-                parts.sort_unstable();
-                parts.join(",")
-            }
-        };
-        assert_eq!(ids, "0");
-    }
-
-    #[test]
-    fn test_running_ids_string_sorted() {
-        let running: DashSet<u64> = DashSet::new();
-        running.insert(3);
-        running.insert(1);
-        running.insert(2);
-        let mut parts: Vec<String> = running.iter().map(|id| id.to_string()).collect();
-        parts.sort_unstable();
-        let ids = parts.join(",");
-        assert_eq!(ids, "1,2,3");
+    fn test_running_ids_string() {
+        let running = DashSet::new();
+        assert_eq!(ListeriaBotWikidata::running_ids_string(&running), "0");
+        for id in [3, 1, 2] {
+            running.insert(id);
+        }
+        assert_eq!(ListeriaBotWikidata::running_ids_string(&running), "1,2,3");
     }
 }

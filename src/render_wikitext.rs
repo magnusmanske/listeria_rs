@@ -273,20 +273,9 @@ impl RendererWikitext {
 mod tests {
     use super::*;
     use crate::listeria_list::ListeriaList;
-    use crate::page_params::PageParams;
-    use crate::template::Template;
-    use std::sync::Arc;
 
     async fn create_test_list_with_template(template_text: &str) -> ListeriaList {
-        let api = crate::test_utils::cached_api("https://www.wikidata.org/w/api.php").await;
-        let config = crate::test_utils::cached_config().await;
-        let page_params = Arc::new(
-            PageParams::new(config, api, "Test:Page".to_string())
-                .await
-                .unwrap(),
-        );
-        let template = Template::new_from_params(template_text).unwrap();
-        let mut list = ListeriaList::new(template, page_params).unwrap();
+        let mut list = crate::test_utils::test_list_with_template(template_text).await;
         // ListeriaList::new uses default TemplateParams; the template's actual
         // params are only applied by process_template (called inside process()).
         // Tests that inspect template-derived behaviour must call it explicitly.

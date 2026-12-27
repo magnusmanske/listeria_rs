@@ -115,16 +115,20 @@ impl ResultGenerator {
             }
         }
 
+        Ok(Self::deduplicate_preserving_order(&ids_tmp))
+    }
+
+    fn deduplicate_preserving_order(ids: &[String]) -> Vec<String> {
         // Can't sort/dedup, need to preserve insertion order.
         // Use a HashSet for O(1) membership checks instead of O(n) Vec::contains.
-        let mut seen: HashSet<&str> = HashSet::with_capacity(ids_tmp.len());
-        let mut ids: Vec<String> = Vec::with_capacity(ids_tmp.len());
-        for id in &ids_tmp {
+        let mut seen: HashSet<&str> = HashSet::with_capacity(ids.len());
+        let mut unique: Vec<String> = Vec::with_capacity(ids.len());
+        for id in ids {
             if seen.insert(id.as_str()) {
-                ids.push(id.clone());
+                unique.push(id.clone());
             }
         }
-        Ok(ids)
+        unique
     }
 
     fn get_var_index(list: &ListeriaList) -> Result<usize> {
@@ -153,36 +157,16 @@ impl ResultGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::page_params::PageParams;
-    use crate::template::Template;
-    use std::sync::Arc;
-
-    async fn create_test_list() -> ListeriaList {
-        let api = crate::test_utils::cached_api("https://www.wikidata.org/w/api.php").await;
-        let config = crate::test_utils::cached_config().await;
-        let page_params = PageParams::new(config, api, "Test:Page".to_string())
-            .await
-            .unwrap();
-        let page_params = Arc::new(page_params);
-
-        let template_text =
-            "{{Wikidata list|columns=item|sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }}}";
-        let template = Template::new_from_params(template_text).unwrap();
-
-        ListeriaList::new(template, page_params).unwrap()
-    }
 
     #[tokio::test]
-    async fn test_get_var_index_with_valid_table() {
-        let list = create_test_list().await;
-        // The sparql_table is empty by default, so this should fail
-        let result = ResultGenerator::get_var_index(&list);
-        assert!(result.is_err());
+    async fn test_get_var_index_with_empty_table() {
+        let list = crate::test_utils::test_list().await;
+        assert!(ResultGenerator::get_var_index(&list).is_err());
     }
 
     #[tokio::test]
     async fn test_get_var_index_error_mentions_item_variable() {
-        let list = create_test_list().await;
+        let list = crate::test_utils::test_list().await;
         let err = ResultGenerator::get_var_index(&list).unwrap_err();
         let msg = err.to_string();
         assert!(
@@ -192,98 +176,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_get_ids_from_sparql_rows_empty() {
-        let list = create_test_list().await;
-        let result = ResultGenerator::get_ids_from_sparql_rows(&list);
-        // May fail if sparql table is not set up, but should not panic
-        if let Ok(ids) = result {
-            // Should have no entity IDs from rows (only possibly column headers)
-            assert!(
-                ids.is_empty()
-                    || ids
-                        .iter()
-                        .all(|id| id.starts_with('P') || id.starts_with('Q'))
-            );
-        }
+    async fn test_get_ids_from_sparql_rows_without_main_column_is_err() {
+        let list = crate::test_utils::test_list().await;
+        assert!(ResultGenerator::get_ids_from_sparql_rows(&list).is_err());
     }
 
     #[tokio::test]
-    async fn test_get_ids_preserves_order() {
-        // This test verifies that get_ids_from_sparql_rows doesn't panic
-        // even with an empty SPARQL table
-        let list = create_test_list().await;
-        let _result = ResultGenerator::get_ids_from_sparql_rows(&list);
-        // Test passes if it doesn't panic
-    }
-
-    #[tokio::test]
-    async fn test_generate_results_with_empty_table() {
-        let mut list = create_test_list().await;
-        let _result = ResultGenerator::generate_results(&mut list).await;
-        // Test passes if it doesn't panic
-        // Result may fail due to empty sparql table, which is expected
+    async fn test_generate_results_with_empty_table_is_err() {
+        let mut list = crate::test_utils::test_list().await;
+        assert!(ResultGenerator::generate_results(&mut list).await.is_err());
     }
 
     #[test]
-    fn test_result_generator_is_debug() {
-        // Verify that ResultGenerator implements Debug
-        let _ = format!("{:?}", ResultGenerator);
-    }
-
-    #[test]
-    fn test_deduplication_preserves_order_and_removes_duplicates() {
-        // Simulate the deduplication logic used in get_ids_from_sparql_rows
-        // to verify O(n) HashSet approach behaves correctly.
-        use std::collections::HashSet;
-
-        let ids_tmp: Vec<String> = vec![
-            "Q3".to_string(),
-            "Q1".to_string(),
-            "Q2".to_string(),
-            "Q1".to_string(), // duplicate
-            "Q3".to_string(), // duplicate
-            "Q4".to_string(),
-        ];
-
-        let mut seen: HashSet<&str> = HashSet::with_capacity(ids_tmp.len());
-        let mut ids: Vec<String> = Vec::with_capacity(ids_tmp.len());
-        for id in &ids_tmp {
-            if seen.insert(id.as_str()) {
-                ids.push(id.clone());
-            }
-        }
-
-        assert_eq!(ids, vec!["Q3", "Q1", "Q2", "Q4"]);
-        assert_eq!(ids.len(), 4, "Duplicates should be removed");
-    }
-
-    #[test]
-    fn test_deduplication_empty_input() {
-        use std::collections::HashSet;
-
-        let ids_tmp: Vec<String> = vec![];
-        let mut seen: HashSet<&str> = HashSet::with_capacity(ids_tmp.len());
-        let mut ids: Vec<String> = Vec::with_capacity(ids_tmp.len());
-        for id in &ids_tmp {
-            if seen.insert(id.as_str()) {
-                ids.push(id.clone());
-            }
-        }
-        assert!(ids.is_empty());
-    }
-
-    #[test]
-    fn test_deduplication_all_unique() {
-        use std::collections::HashSet;
-
-        let ids_tmp: Vec<String> = vec!["Q1".to_string(), "Q2".to_string(), "Q3".to_string()];
-        let mut seen: HashSet<&str> = HashSet::with_capacity(ids_tmp.len());
-        let mut ids: Vec<String> = Vec::with_capacity(ids_tmp.len());
-        for id in &ids_tmp {
-            if seen.insert(id.as_str()) {
-                ids.push(id.clone());
-            }
-        }
-        assert_eq!(ids, vec!["Q1", "Q2", "Q3"]);
+    fn test_deduplicate_preserving_order() {
+        let dedup = ResultGenerator::deduplicate_preserving_order;
+        let ids =
+            |values: &[&str]| -> Vec<String> { values.iter().map(|s| (*s).to_string()).collect() };
+        assert_eq!(
+            dedup(&ids(&["Q3", "Q1", "Q2", "Q1", "Q3", "Q4"])),
+            vec!["Q3", "Q1", "Q2", "Q4"]
+        );
+        assert!(dedup(&[]).is_empty());
+        assert_eq!(dedup(&ids(&["Q1", "Q2"])), vec!["Q1", "Q2"]);
     }
 }

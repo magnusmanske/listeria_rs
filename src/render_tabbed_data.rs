@@ -516,19 +516,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_tabbed_data_page_name_format() {
-        use std::sync::Arc;
-        let api = crate::test_utils::cached_api("https://www.wikidata.org/w/api.php").await;
-        let config = crate::test_utils::cached_config().await;
-        let page_params = Arc::new(
-            crate::page_params::PageParams::new(config, api, "Test:Page".to_string())
-                .await
-                .unwrap(),
-        );
-        let template = crate::template::Template::new_from_params(
+        let list = crate::test_utils::test_list_with_template(
             "columns=item|sparql=SELECT ?item WHERE { ?item wdt:P31 wd:Q5 }}",
         )
-        .unwrap();
-        let list = crate::listeria_list::ListeriaList::new(template, page_params).unwrap();
+        .await;
         let renderer = RendererTabbedData::new();
         let name = renderer.tabbed_data_page_name(&list).unwrap();
         assert!(
@@ -537,18 +528,5 @@ mod tests {
         );
         assert!(name.ends_with(".tab"), "Expected .tab suffix, got: {name}");
         assert!(name.len() <= 250);
-    }
-
-    #[test]
-    fn test_tabbed_data_page_name_truncated_for_long_title() {
-        // Build a ListeriaList would require async, so instead test the name-length
-        // guard directly: a name > 250 chars must be rejected.
-        // Verify the 250-byte limit constant is respected by the implementation.
-        // (The constant is embedded in the source; this test documents the contract.)
-        let max = 250_usize;
-        let long: String = "x".repeat(max + 1);
-        // A name this long must not be returned — only reachable via the real
-        // function, so we just document the boundary condition here.
-        assert!(long.len() > max);
     }
 }

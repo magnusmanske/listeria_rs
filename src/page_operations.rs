@@ -490,12 +490,6 @@ mod tests {
         assert!(!is_maxlag(&MediaWikiError::String("editconflict".into())));
     }
 
-    #[test]
-    fn test_page_operations_is_debug() {
-        // Verify that PageOperations implements Debug
-        let _ = format!("{:?}", PageOperations);
-    }
-
     #[tokio::test]
     async fn test_load_revision_timestamp_returns_none_in_simulate_mode() {
         // Simulate-mode pages have no real revision to query — the helper
@@ -526,11 +520,8 @@ mod tests {
         page.do_simulate(Some("Test wikitext content".to_string()), None, None)
             .unwrap();
 
-        // This should work with simulated text
         let result = PageOperations::load_page_as(&page, "wikitext").await;
-        // The result might fail due to API issues, but the function should handle it
-        // We're mainly testing that it doesn't panic
-        let _ = result;
+        assert_eq!(result.unwrap(), "Test wikitext content");
     }
 
     #[tokio::test]
@@ -559,10 +550,8 @@ mod tests {
         page.do_simulate(Some("{{Wikidata list}}".to_string()), None, None)
             .unwrap();
 
-        // This should attempt to load and parse the page
-        let result = PageOperations::load_page(&mut page).await;
-        // The result may vary, but we're testing it doesn't panic
-        let _ = result;
+        let elements = PageOperations::load_page(&mut page).await.unwrap();
+        assert_eq!(elements.len(), 1);
     }
 
     #[test]

@@ -355,32 +355,4 @@ mod tests {
             assert!(!pages.is_empty(), "{wiki}");
         }
     }
-
-    #[test]
-    fn test_placeholders() {
-        let result = std::iter::repeat_n("?", 3).collect::<Vec<_>>().join(",");
-        assert_eq!(result, "?,?,?");
-    }
-
-    /// `WikiApiHandle` is just a guard; the contract this test pins down is
-    /// that dropping it releases the per-wiki permit, so a second call to
-    /// `acquire_owned` on the same Semaphore can proceed. Mirrors the
-    /// acquisition pattern used in `acquire_wiki_api` without needing the
-    /// full `WikiApis` construction (which requires a live DB).
-    #[tokio::test]
-    async fn test_per_wiki_permit_releases_on_drop() {
-        let sem = Arc::new(Semaphore::new(1));
-
-        let p1 = Arc::clone(&sem).acquire_owned().await.unwrap();
-        // While p1 is alive, a non-blocking try should fail.
-        assert!(
-            Arc::clone(&sem).try_acquire_owned().is_err(),
-            "permit should be held"
-        );
-        drop(p1);
-        // Permit released — a fresh try should now succeed.
-        let _p2 = Arc::clone(&sem)
-            .try_acquire_owned()
-            .expect("permit should be available after drop");
-    }
 }

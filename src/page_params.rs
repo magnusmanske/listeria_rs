@@ -253,11 +253,7 @@ mod tests {
     use super::*;
 
     async fn make_page_params() -> PageParams {
-        let api = crate::test_utils::cached_api("https://www.wikidata.org/w/api.php").await;
-        let config = crate::test_utils::cached_config().await;
-        PageParams::new(config, api, "Test:Page".to_string())
-            .await
-            .unwrap()
+        crate::test_utils::test_page_params().await
     }
 
     #[tokio::test]
