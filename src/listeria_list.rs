@@ -246,16 +246,8 @@ impl ListeriaList {
 
     pub fn process_template(&mut self) -> Result<()> {
         match self.template.get_value("columns") {
-            Some(columns) => {
-                columns
-                    .split(',')
-                    .filter_map(Column::new)
-                    .for_each(|column| self.columns.push(column));
-            }
-            None => {
-                let column = Column::new("item").ok_or_else(|| anyhow!("Bad column: item"))?;
-                self.columns.push(column);
-            }
+            Some(columns) => self.columns.extend(columns.split(',').map(Column::new)),
+            None => self.columns.push(Column::new("item")),
         }
 
         self.params = TemplateParams::new_from_params(&self.template, self.page_params.config());
@@ -1370,7 +1362,7 @@ mod tests {
     // --- needs_entity_loading ---
 
     fn col(spec: &str) -> Column {
-        Column::new(spec).expect("column spec must parse")
+        Column::new(spec)
     }
 
     #[test]

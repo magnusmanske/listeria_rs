@@ -352,15 +352,17 @@ impl TemplateParams {
     }
 
     fn parse_one_row_per_item(template: &Template) -> bool {
-        template
+        !template
             .params()
             .get("one_row_per_item")
-            .map(|s| s.trim().to_uppercase())
-            != Some("NO".to_string())
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("NO"))
     }
 
     fn parse_flag_yes(template: &Template, key: &str) -> bool {
-        template.params().get(key).map(|s| s.trim().to_uppercase()) == Some("YES".to_string())
+        template
+            .params()
+            .get(key)
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case("YES"))
     }
 
     fn parse_wikibase(template: &Template, config: &Configuration) -> String {

@@ -16,21 +16,24 @@ pub struct Column {
 
 impl Column {
     #[must_use]
-    pub fn new(s: &str) -> Option<Self> {
+    pub fn new(s: &str) -> Self {
         static RE_COLUMN_LABEL: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r#"^\s*(.+?)\s*:\s*(.+?)\s*$"#).expect("RE_COLUMN_LABEL does not parse")
+            Regex::new(r"^\s*(.+?)\s*:\s*(.+?)\s*$").expect("RE_COLUMN_LABEL does not parse")
         });
         match RE_COLUMN_LABEL.captures(s) {
-            Some(caps) => Some(Self {
-                obj: ColumnType::new(caps.get(1)?.as_str()),
-                label: caps.get(2)?.as_str().to_string(),
-                has_label: !caps.get(2)?.as_str().is_empty(),
-            }),
-            None => Some(Self {
+            Some(caps) => {
+                let label = caps.get(2).map_or("", |m| m.as_str());
+                Self {
+                    obj: ColumnType::new(caps.get(1).map_or("", |m| m.as_str())),
+                    label: label.to_string(),
+                    has_label: !label.is_empty(),
+                }
+            }
+            None => Self {
                 obj: ColumnType::new(s.trim()),
                 label: s.trim().to_string(),
                 has_label: false,
-            }),
+            },
         }
     }
 
@@ -230,7 +233,7 @@ mod tests {
             ColumnType::Sitelink("dewiki".to_string())
         );
         // With a user-supplied column label parsed by Column::new
-        let col = Column::new("sitelink/enwiki:English Wikipedia").unwrap();
+        let col = Column::new("sitelink/enwiki:English Wikipedia");
         assert_eq!(col.obj(), &ColumnType::Sitelink("enwiki".to_string()));
         assert_eq!(col.label(), "English Wikipedia");
     }
@@ -253,7 +256,7 @@ mod tests {
             ColumnType::new("file/image"),
             ColumnType::File(FileSource::Field("IMAGE".to_string()))
         );
-        let col = Column::new("file/?image:image").unwrap();
+        let col = Column::new("file/?image:image");
         assert_eq!(
             col.obj(),
             &ColumnType::File(FileSource::Field("IMAGE".to_string()))
@@ -277,7 +280,7 @@ mod tests {
             ColumnType::new("street_number"),
             ColumnType::Field("STREET_NUMBER".to_string())
         );
-        let col = Column::new("image:Image").unwrap();
+        let col = Column::new("image:Image");
         assert_eq!(col.obj(), &ColumnType::Field("IMAGE".to_string()));
         assert_eq!(col.label(), "Image");
     }
@@ -336,7 +339,7 @@ mod tests {
 
     #[test]
     fn test_column_new_without_label() {
-        let col = Column::new("P31").unwrap();
+        let col = Column::new("P31");
         assert_eq!(col.obj(), &ColumnType::Property("P31".to_string()));
         assert_eq!(col.label(), "P31");
         assert!(!col.has_label);
@@ -344,7 +347,7 @@ mod tests {
 
     #[test]
     fn test_column_new_with_label() {
-        let col = Column::new("P31:instance of").unwrap();
+        let col = Column::new("P31:instance of");
         assert_eq!(col.obj(), &ColumnType::Property("P31".to_string()));
         assert_eq!(col.label(), "instance of");
         assert!(col.has_label);
@@ -352,7 +355,7 @@ mod tests {
 
     #[test]
     fn test_column_new_with_whitespace() {
-        let col = Column::new("  P569  :  date of birth  ").unwrap();
+        let col = Column::new("  P569  :  date of birth  ");
         assert_eq!(col.obj(), &ColumnType::Property("P569".to_string()));
         assert_eq!(col.label(), "date of birth");
         assert!(col.has_label);
@@ -360,7 +363,7 @@ mod tests {
 
     #[test]
     fn test_column_new_label_lang_with_custom_label() {
-        let col = Column::new("label/de:Beschreibung").unwrap();
+        let col = Column::new("label/de:Beschreibung");
         assert_eq!(col.obj(), &ColumnType::LabelLang("de".to_string()));
         assert_eq!(col.label(), "Beschreibung");
         assert!(col.has_label);
@@ -368,7 +371,7 @@ mod tests {
 
     #[test]
     fn test_column_new_number_without_label() {
-        let col = Column::new("number").unwrap();
+        let col = Column::new("number");
         assert_eq!(col.obj(), &ColumnType::Number);
         assert_eq!(col.label(), "number");
         assert!(!col.has_label);
@@ -376,7 +379,7 @@ mod tests {
 
     #[test]
     fn test_column_new_description_with_label() {
-        let col = Column::new("description:Info").unwrap();
+        let col = Column::new("description:Info");
         assert_eq!(col.obj(), &ColumnType::Description(Vec::new()));
         assert_eq!(col.label(), "Info");
         assert!(col.has_label);
@@ -444,7 +447,7 @@ mod tests {
 
     #[test]
     fn test_column_new_description_with_lang_and_label() {
-        let col = Column::new("description/de/en:Info").unwrap();
+        let col = Column::new("description/de/en:Info");
         assert_eq!(
             col.obj(),
             &ColumnType::Description(vec!["de".to_string(), "en".to_string()])
@@ -468,25 +471,25 @@ mod tests {
     #[test]
     fn test_all_description_formats() {
         // "description" - plain, no label
-        let col1 = Column::new("description").unwrap();
+        let col1 = Column::new("description");
         assert_eq!(col1.obj(), &ColumnType::Description(Vec::new()));
         assert_eq!(col1.label(), "description");
         assert!(!col1.has_label);
 
         // "description:Column heading" - plain with label
-        let col2 = Column::new("description:Column heading").unwrap();
+        let col2 = Column::new("description:Column heading");
         assert_eq!(col2.obj(), &ColumnType::Description(Vec::new()));
         assert_eq!(col2.label(), "Column heading");
         assert!(col2.has_label);
 
         // "description/de" - single language
-        let col3 = Column::new("description/de").unwrap();
+        let col3 = Column::new("description/de");
         assert_eq!(col3.obj(), &ColumnType::Description(vec!["de".to_string()]));
         assert_eq!(col3.label(), "description/de");
         assert!(!col3.has_label);
 
         // "description/en/de" - multiple languages
-        let col4 = Column::new("description/en/de").unwrap();
+        let col4 = Column::new("description/en/de");
         assert_eq!(
             col4.obj(),
             &ColumnType::Description(vec!["en".to_string(), "de".to_string()])
@@ -495,7 +498,7 @@ mod tests {
         assert!(!col4.has_label);
 
         // "description/en/de:Column heading" - multiple languages with label
-        let col5 = Column::new("description/en/de:Column heading").unwrap();
+        let col5 = Column::new("description/en/de:Column heading");
         assert_eq!(
             col5.obj(),
             &ColumnType::Description(vec!["en".to_string(), "de".to_string()])
