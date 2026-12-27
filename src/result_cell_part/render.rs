@@ -15,15 +15,10 @@ impl ResultCellPart {
     fn tabbed_string_safe(s: &str) -> String {
         let mut ret = s.replace(['\n', '\t'], " ");
 
-        // limit string to ~400 bytes max. Use the largest char boundary at or
-        // below 380 so we never slice inside a multi-byte UTF-8 code point
-        // (which would panic in String::truncate).
+        // limit string to ~400 bytes max, on a char boundary so truncation
+        // never splits a multi-byte UTF-8 code point.
         if ret.len() > 380 {
-            let mut cut = 380;
-            while cut > 0 && !ret.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            ret.truncate(cut);
+            ret.truncate(ret.floor_char_boundary(380));
         }
         ret
     }

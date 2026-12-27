@@ -303,26 +303,23 @@ impl PageElement {
             .ok()?;
         let mut pattern_string_start = page.config().pattern_string_start().to_string();
         pattern_string_start.push_str(&start_template.replace(' ', "[ _]"));
-        //+ r#")\s*\|"#; // New version
         pattern_string_start.push_str(r#"[^\|]*)"#);
         let mut pattern_string_end = page.config().pattern_string_end().to_string();
         pattern_string_end.push_str(&end_template.replace(' ', "[ _]"));
         pattern_string_end.push_str(r#")(\s*\}\})"#);
-        let seperator_start: Regex = RegexBuilder::new(&pattern_string_start)
-            .multi_line(true)
-            .dot_matches_new_line(true)
-            .case_insensitive(true)
-            .build()
-            .map_err(|e| log::warn!("Bad start template pattern: {e}"))
-            .ok()?;
-        let seperator_end: Regex = RegexBuilder::new(&pattern_string_end)
-            .multi_line(true)
-            .dot_matches_new_line(true)
-            .case_insensitive(true)
-            .build()
-            .map_err(|e| log::warn!("Bad end template pattern: {e}"))
-            .ok()?;
+        let seperator_start = Self::separator_regex(&pattern_string_start, "start template")?;
+        let seperator_end = Self::separator_regex(&pattern_string_end, "end template")?;
         Some((seperator_start, seperator_end))
+    }
+
+    fn separator_regex(pattern: &str, label: &str) -> Option<Regex> {
+        RegexBuilder::new(pattern)
+            .multi_line(true)
+            .dot_matches_new_line(true)
+            .case_insensitive(true)
+            .build()
+            .map_err(|e| log::warn!("Bad {label} pattern: {e}"))
+            .ok()
     }
 
     fn matches_from_separators<'a>(

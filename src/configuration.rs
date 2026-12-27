@@ -109,19 +109,12 @@ impl Default for FeatureFlags {
 impl FeatureFlags {
     fn from_json(j: &Value) -> Self {
         let defaults = Self::default();
+        let flag = |key: &str, default: bool| j[key].as_bool().unwrap_or(default);
         Self {
-            enable_autodesc: j["enable_autodesc"]
-                .as_bool()
-                .unwrap_or(defaults.enable_autodesc),
-            enable_shadow_check: j["enable_shadow_check"]
-                .as_bool()
-                .unwrap_or(defaults.enable_shadow_check),
-            enable_references: j["enable_references"]
-                .as_bool()
-                .unwrap_or(defaults.enable_references),
-            enable_regions: j["enable_regions"]
-                .as_bool()
-                .unwrap_or(defaults.enable_regions),
+            enable_autodesc: flag("enable_autodesc", defaults.enable_autodesc),
+            enable_shadow_check: flag("enable_shadow_check", defaults.enable_shadow_check),
+            enable_references: flag("enable_references", defaults.enable_references),
+            enable_regions: flag("enable_regions", defaults.enable_regions),
         }
     }
 }
