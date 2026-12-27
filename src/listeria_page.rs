@@ -133,24 +133,17 @@ impl ListeriaPage {
         let Some(pagestatus_id) = self.pagestatus_id else {
             return;
         };
+        let label = format!("{}/{}", self.page_params.wiki(), self.page_params.page());
         let pool = match config.pool() {
             Ok(pool) => pool,
             Err(e) => {
-                log::warn!(
-                    "Could not record the SPARQL server for {}/{}: {e}",
-                    self.page_params.wiki(),
-                    self.page_params.page()
-                );
+                log::warn!("Could not record the SPARQL server for {label}: {e}");
                 return;
             }
         };
         let repository = SparqlServerRepository::new(pool.as_ref().clone());
         if let Err(e) = repository.record(pagestatus_id, &server, &note).await {
-            log::warn!(
-                "Could not record the SPARQL server for {}/{}: {e}",
-                self.page_params.wiki(),
-                self.page_params.page()
-            );
+            log::warn!("Could not record the SPARQL server for {label}: {e}");
         }
     }
 

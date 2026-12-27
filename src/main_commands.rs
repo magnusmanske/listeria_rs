@@ -140,6 +140,13 @@ where
     }
 }
 
+/// Logs `what` with the error of `result`, if any.
+fn warn_on_error(result: Result<()>, what: &str) {
+    if let Err(e) = result {
+        log::warn!("{what}: {e}");
+    }
+}
+
 /// The message of a panic, from its payload.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
@@ -244,18 +251,10 @@ impl MainCommands {
         let bot = ListeriaBotWikidata::new_from_config(config).await?;
         let max_threads = bot.config().max_threads();
         log::info!("Starting {max_threads} bots");
-        if let Err(e) = bot.reset_running().await {
-            log::warn!("Could not reset running pages: {e}");
-        }
-        if let Err(e) = bot.clear_deleted().await {
-            log::warn!("Could not clear deleted pages: {e}");
-        }
-        if let Err(e) = bot.clear_deferred().await {
-            log::warn!("Could not clear deferred pages: {e}");
-        }
-        if let Err(e) = bot.clear_log_table().await {
-            log::warn!("Could not clear the log table: {e}");
-        }
+        warn_on_error(bot.reset_running().await, "Could not reset running pages");
+        warn_on_error(bot.clear_deleted().await, "Could not clear deleted pages");
+        warn_on_error(bot.clear_deferred().await, "Could not clear deferred pages");
+        warn_on_error(bot.clear_log_table().await, "Could not clear the log table");
 
         let main = self.clone();
         tokio::spawn(run_periodically(
@@ -369,14 +368,15 @@ impl MainCommands {
             let page = match bot.prepare_next_single_page().await {
                 Ok(page) => page,
                 Err(_error) => {
-                    if once {
-                        if !bot.config().quiet() {
-                            log::info!("All pages processed");
-                        }
-                        return Ok(());
-                    }
                     if !bot.config().quiet() {
-                        log::info!("All pages processed, restarting from beginning");
+                        if once {
+                            log::info!("All pages processed");
+                        } else {
+                            log::info!("All pages processed, restarting from beginning");
+                        }
+                    }
+                    if once {
+                        return Ok(());
                     }
                     continue;
                 }
