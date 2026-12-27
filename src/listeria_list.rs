@@ -61,9 +61,6 @@ pub struct ProcessingState {
     pub local_page_cache: HashMap<String, bool>,
     /// Section-id → display-name map populated during the sections stage.
     pub section_id_to_name: HashMap<usize, String>,
-    /// Set of reference IDs already emitted on the page, used to deduplicate
-    /// `<ref name="...">` definitions in the output wikitext.
-    pub reference_ids: HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -226,15 +223,7 @@ impl ListeriaList {
         &self.wb_api
     }
 
-    pub const fn reference_ids(&self) -> &HashSet<String> {
-        &self.state.reference_ids
-    }
-
     pub fn sparql_table(&self) -> &SparqlTableVec {
-        &self.sparql_table
-    }
-
-    pub const fn sparql_table_arc(&self) -> &Arc<SparqlTableVec> {
         &self.sparql_table
     }
 
@@ -420,14 +409,6 @@ impl ListeriaList {
     /// count as absent so red-link rendering leaves them alone.
     pub fn local_page_exists(&self, page: &str) -> bool {
         *self.state.local_page_cache.get(page).unwrap_or(&false)
-    }
-
-    /// Test-only helper that uses the first-letter (case-insensitive)
-    /// normalisation path. Production code paths should call
-    /// `render_context::normalize_page_title(s, list.is_case_sensitive_wiki())`
-    /// directly so the per-wiki case setting is respected.
-    pub fn normalize_page_title(s: &str) -> String {
-        crate::render_context::normalize_page_title(s, false)
     }
 
     /// Formats a coordinate value to at most 6 decimal places, trimming trailing zeros.
@@ -1173,11 +1154,6 @@ impl ListeriaList {
         ret
     }
 
-    pub fn entity_to_local_link(&self, item: &str) -> Option<ResultCellPart> {
-        self.ecw
-            .entity_to_local_link(item, self.wiki(), &self.language)
-    }
-
     pub fn default_language(&self) -> String {
         self.page_params.config().default_language().to_string()
     }
@@ -1260,10 +1236,6 @@ impl crate::render_context::RenderContext for ListeriaList {
 
     fn results(&self) -> &Vec<crate::result_row::ResultRow> {
         ListeriaList::results(self)
-    }
-
-    fn reference_ids(&self) -> &std::collections::HashSet<String> {
-        ListeriaList::reference_ids(self)
     }
 
     fn get_wiki(&self) -> Option<crate::wiki::Wiki> {
@@ -1352,48 +1324,6 @@ impl crate::render_context::RenderContext for ListeriaList {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // --- normalize_page_title ---
-
-    #[test]
-    fn test_normalize_page_title_basic() {
-        assert_eq!(
-            ListeriaList::normalize_page_title("hello world"),
-            "Hello world"
-        );
-    }
-
-    #[test]
-    fn test_normalize_page_title_already_normalized() {
-        assert_eq!(
-            ListeriaList::normalize_page_title("Hello world"),
-            "Hello world"
-        );
-    }
-
-    #[test]
-    fn test_normalize_page_title_single_char() {
-        // Length < 2, returns as-is
-        assert_eq!(ListeriaList::normalize_page_title("h"), "h");
-    }
-
-    #[test]
-    fn test_normalize_page_title_empty() {
-        assert_eq!(ListeriaList::normalize_page_title(""), "");
-    }
-
-    #[test]
-    fn test_normalize_page_title_two_chars() {
-        assert_eq!(ListeriaList::normalize_page_title("ab"), "Ab");
-    }
-
-    #[test]
-    fn test_normalize_page_title_with_namespace() {
-        assert_eq!(
-            ListeriaList::normalize_page_title("category:test"),
-            "Category:test"
-        );
-    }
 
     // --- format_coordinate (issue #32) ---
 

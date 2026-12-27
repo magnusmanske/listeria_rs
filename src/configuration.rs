@@ -469,10 +469,6 @@ impl Configuration {
         self.replica_credentials.0.as_ref()
     }
 
-    pub const fn set_max_local_cached_entities(&mut self, max_local_cached_entities: usize) {
-        self.max_local_cached_entities = max_local_cached_entities;
-    }
-
     #[must_use]
     pub const fn with_max_local_cached_entities(
         mut self,
@@ -796,10 +792,6 @@ impl Configuration {
         self.quiet
     }
 
-    pub const fn set_profiling(&mut self, profiling: bool) {
-        self.profiling = profiling;
-    }
-
     #[must_use]
     pub const fn with_profiling(mut self, profiling: bool) -> Self {
         self.profiling = profiling;
@@ -999,19 +991,6 @@ impl Configuration {
 
     pub const fn location_regions(&self) -> &Vec<String> {
         &self.location_regions
-    }
-
-    pub fn wbapi_login(&mut self, key: &str) -> bool {
-        let oauth2_token = self.oauth2_token().to_owned();
-        match self.wb_apis.0.get_mut(key) {
-            Some(api) => {
-                if let Some(api) = Arc::get_mut(api) {
-                    api.set_oauth2(&oauth2_token);
-                }
-                true
-            }
-            None => false,
-        }
     }
 
     pub fn get_wbapi(&self, key: &str) -> Option<&Arc<Api>> {

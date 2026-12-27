@@ -8,7 +8,7 @@ use wikimisc::wikibase::Snak;
 use wikimisc::wikibase::TimeValue;
 use wikimisc::wikibase::Value;
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Reference {
     url: Option<String>,
     title: Option<String>,
@@ -20,17 +20,6 @@ pub struct Reference {
     /// Archive date (P2960). Codeberg #22.
     #[serde(default)]
     archive_date: Option<String>,
-}
-
-impl PartialEq for Reference {
-    fn eq(&self, other: &Self) -> bool {
-        self.url == other.url
-            && self.title == other.title
-            && self.date == other.date
-            && self.stated_in == other.stated_in
-            && self.archive_url == other.archive_url
-            && self.archive_date == other.archive_date
-    }
 }
 
 impl Reference {
@@ -71,12 +60,7 @@ impl Reference {
     /// Returns the reference as a wikitext string.
     pub async fn as_reference(&self, list: &impl RenderContext) -> String {
         let (wikitext, md5) = self.compute_wikitext(list).await;
-        let has_md5 = list.reference_ids().get(&md5).is_some();
-        if has_md5 {
-            format!("<ref name=\"ref_{md5}\" />")
-        } else {
-            format!("<ref name=\"ref_{md5}\">{wikitext}</ref>")
-        }
+        format!("<ref name=\"ref_{md5}\">{wikitext}</ref>")
     }
 
     /// Computes the wikitext and a blake3 hash for this reference.

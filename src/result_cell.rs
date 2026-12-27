@@ -15,7 +15,6 @@ use wikimisc::sparql_table_vec::SparqlTableVec;
 pub struct ResultCell {
     parts: Vec<PartWithReference>,
     wdedit_class: Option<String>,
-    deduplicate_parts: bool,
 }
 
 impl ResultCell {
@@ -32,7 +31,6 @@ impl ResultCell {
         Self {
             parts,
             wdedit_class,
-            deduplicate_parts: true,
         }
     }
 
@@ -108,10 +106,7 @@ impl ResultCell {
             .iter()
             .map(|part| part.as_wikitext(list, rownum, colnum))
             .collect();
-        let mut parts = join_all(futures).await;
-        if self.deduplicate_parts {
-            parts = Self::do_deduplicate_parts(&parts);
-        }
+        let parts = Self::do_deduplicate_parts(&join_all(futures).await);
         let mut ret = self.get_cell_prefix(list);
         ret.push_str(&parts.join("<br/>"));
         ret
@@ -122,15 +117,12 @@ impl ResultCell {
     /// (issue #100); references are intentionally omitted.
     #[must_use]
     pub fn as_raw_wikitext(&self, rownum: usize) -> String {
-        let mut parts: Vec<String> = self
+        let parts: Vec<String> = self
             .parts
             .iter()
             .map(|part| part.part().as_raw(rownum))
             .collect();
-        if self.deduplicate_parts {
-            parts = Self::do_deduplicate_parts(&parts);
-        }
-        parts.join("<br/>")
+        Self::do_deduplicate_parts(&parts).join("<br/>")
     }
 
     fn get_cell_prefix(&self, list: &impl RenderContext) -> String {
@@ -187,8 +179,7 @@ mod tests {
             .collect();
         serde_json::from_value(serde_json::json!({
             "parts": serde_json::to_value(&pwrs).unwrap(),
-            "wdedit_class": null,
-            "deduplicate_parts": true
+            "wdedit_class": null
         }))
         .unwrap()
     }

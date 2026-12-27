@@ -52,7 +52,6 @@ pub trait RenderContext {
     // ── column / result access ────────────────────────────────────────────
     fn column(&self, colnum: usize) -> Option<&Column>;
     fn results(&self) -> &Vec<ResultRow>;
-    fn reference_ids(&self) -> &std::collections::HashSet<String>;
 
     // ── wiki info ─────────────────────────────────────────────────────────
     fn get_wiki(&self) -> Option<Wiki>;

@@ -1,7 +1,6 @@
 //! Wiki configuration and database operations.
 
 use anyhow::{Result, anyhow};
-use wikimisc::mysql_async::{Conn, from_row, prelude::*};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WikiStatus {
@@ -41,22 +40,6 @@ impl Wiki {
             use_invoke: r.4,
             use_cite_web: r.5,
         })
-    }
-
-    pub async fn from_db(conn: &mut Conn, wiki: &str) -> Result<Self> {
-        let result = conn
-	     .exec_iter(
-	         "SELECT `id`,`name`,`status`,`timestamp`,`use_invoke`,`use_cite_web` FROM `wikis` WHERE `name`",
-	         (wiki,),
-	     )
-	     .await?
-	     .map_and_drop(from_row::<(usize, String, String, String, bool, bool)>)
-	     .await?;
-        let result = match result.first() {
-            Some(r) => r,
-            None => return Err(anyhow!("Wiki not found: {}", wiki)),
-        };
-        Self::from_row(result.to_owned())
     }
 
     #[must_use]
