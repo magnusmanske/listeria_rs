@@ -6,8 +6,8 @@
 //! through (half-open state); a success resets the breaker, a failure
 //! re-opens it.
 //!
-//! All state is stored in lock-free atomics, making `CircuitBreaker` cheap to
-//! clone behind an `Arc` and safe to share across async tasks.
+//! All state is stored in lock-free atomics, so a `CircuitBreaker` is cheap to
+//! share behind an `Arc` and safe across async tasks.
 
 use crate::telemetry;
 use std::future::Future;
@@ -53,9 +53,9 @@ impl CircuitBreaker {
     /// rejected immediately without contacting the endpoint.
     ///
     /// When the recovery timeout has elapsed, the circuit transitions to
-    /// HALF_OPEN: this method returns `false` exactly once so that one probe
-    /// request can reach the endpoint. If that probe fails, `record_failure`
-    /// will re-open the circuit.
+    /// HALF_OPEN: this method clears the open timestamp and returns `false`,
+    /// so a probe request can reach the endpoint. If that probe fails,
+    /// `record_failure` will re-open the circuit.
     pub fn is_open(&self) -> bool {
         let opened_at = self.opened_at_secs.load(Ordering::Relaxed);
         if opened_at == 0 {
@@ -64,8 +64,8 @@ impl CircuitBreaker {
         if Self::now_secs() - opened_at < RECOVERY_SECS {
             return true; // still OPEN
         }
-        // HALF_OPEN: clear opened_at to let exactly one probe through.
-        // CAS prevents multiple concurrent callers from all acting as probes.
+        // HALF_OPEN: clear opened_at so the next request probes the endpoint.
+        // The CAS keeps concurrent callers from clearing each other's state.
         let _ = self.opened_at_secs.compare_exchange(
             opened_at,
             0,
@@ -276,11 +276,9 @@ mod tests {
     #[tokio::test]
     async fn test_with_breaker_short_circuits_when_open() {
         let cb = CircuitBreaker::new("test");
-        open_and_age_past_recovery(&cb);
-        // Force the breaker back to OPEN with a recent timestamp so is_open()
-        // returns true without consuming the half-open probe.
-        cb.opened_at_secs
-            .store(CircuitBreaker::now_secs(), Ordering::Relaxed);
+        for _ in 0..FAILURE_THRESHOLD {
+            cb.record_failure();
+        }
         assert!(cb.is_open());
 
         let called = std::sync::atomic::AtomicBool::new(false);
@@ -326,10 +324,9 @@ mod tests {
     }
 
     #[test]
-    fn test_half_open_probe_is_one_shot() {
-        // After the recovery window elapses, is_open() must return false
-        // exactly once — the implementation clears opened_at_secs on the
-        // probe path so concurrent callers don't all bypass the breaker.
+    fn test_half_open_clears_open_timestamp() {
+        // After the recovery window elapses, is_open() clears opened_at_secs
+        // and lets the probe through.
         let cb = CircuitBreaker::new("test");
         open_and_age_past_recovery(&cb);
 

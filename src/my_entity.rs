@@ -1,6 +1,7 @@
-//! A newtype wrapper around [`wikimisc::wikibase::Entity`] that provides a
-//! [`serde::Deserialize`] implementation backed by the entity's own JSON
-//! format (i.e. the same format produced by [`wikimisc::wikibase::EntityTrait::to_json`]).
+//! A newtype wrapper around [`wikimisc::wikibase::Entity`] that provides
+//! [`serde::Serialize`] and [`serde::Deserialize`] implementations backed by
+//! the entity's own JSON format (the one produced by
+//! [`wikimisc::wikibase::EntityTrait::to_json`]).
 
 use serde::{Deserialize, Deserializer, Serialize};
 use std::ops::{Deref, DerefMut};
@@ -82,7 +83,6 @@ impl<'de> Deserialize<'de> for MyEntity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wikimisc::wikibase::EntityTrait;
 
     fn make_entity_json(id: &str) -> serde_json::Value {
         serde_json::json!({

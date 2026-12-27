@@ -132,15 +132,18 @@ impl ReplicaDb {
 
     /// The connection pool, built on first use.
     async fn replicas(&self) -> Result<&Replicas> {
-        let builder =
-            Replicas::builder(REPLICA_CLUSTER).max_statement_time(self.config.db_query_timeout());
-        let builder = match self.config.replica_credentials() {
-            Some(credentials) => builder.credentials(credentials.clone()),
-            None => builder,
-        };
+        let config = self.config.clone();
         let replicas = self
             .replicas
-            .get_or_try_init(|| async move { builder.build() })
+            .get_or_try_init(|| async move {
+                let builder = Replicas::builder(REPLICA_CLUSTER)
+                    .max_statement_time(config.db_query_timeout());
+                let builder = match config.replica_credentials() {
+                    Some(credentials) => builder.credentials(credentials.clone()),
+                    None => builder,
+                };
+                builder.build()
+            })
             .await?;
         Ok(replicas)
     }

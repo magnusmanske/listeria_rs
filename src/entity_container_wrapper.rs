@@ -6,13 +6,13 @@ use crate::entity_projection::EntityProjection;
 use crate::listeria_error::ListeriaError;
 use crate::my_entity::MyEntity;
 use crate::render_context::RenderContext;
-
-/// A handle to a cached [`MyEntity`]; derefs transparently to [`MyEntity`].
-pub type EntityEntry = Arc<MyEntity>;
 use crate::result_cell_part::{LinkTarget, LocalLinkInfo, PartWithReference, ResultCellPart};
 use crate::result_row::ResultRow;
 use crate::template_params::LinksType;
 use anyhow::{Result, anyhow};
+
+/// A handle to a cached [`MyEntity`]; derefs transparently to [`MyEntity`].
+pub type EntityEntry = Arc<MyEntity>;
 use dashmap::DashMap;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 
@@ -53,10 +53,10 @@ use wikimisc::mediawiki::api::Api;
 use wikimisc::sparql_table_vec::SparqlTableVec;
 use wikimisc::wikibase::Entity;
 use wikimisc::wikibase::EntityTrait;
-use wikimisc::wikibase::StatementRank;
 use wikimisc::wikibase::Value;
 use wikimisc::wikibase::entity_container::EntityContainer;
 use wikimisc::wikibase::snak::SnakDataType;
+use wikimisc::wikibase::{Statement, StatementRank};
 
 /// Maximum number of ids to hand to a single upstream `load_entities` call,
 /// which fetches them with one `wbgetentities` request (the upstream would
@@ -225,18 +225,14 @@ impl EntityContainerWrapper {
     }
 
     async fn load_entities_into_entity_cache(&self, api: &Api, ids: &[String]) -> Result<()> {
-        let chunks: Vec<Vec<String>> = ids
-            .chunks(LOAD_CHUNK_SIZE)
-            .map(<[String]>::to_vec)
-            .collect();
-
         // Every chunk goes through the semaphore, including a page with only
         // one chunk: in production the semaphore is shared across pages, and
         // a single-chunk page must still count against that global cap.
         let semaphore = Arc::clone(&self.semaphore);
-        let futures = chunks.into_iter().map(|chunk| {
+        let futures = ids.chunks(LOAD_CHUNK_SIZE).map(|chunk| {
             let semaphore = Arc::clone(&semaphore);
             let this = self.clone();
+            let chunk = chunk.to_vec();
             async move {
                 let _permit = semaphore
                     .acquire_owned()
@@ -265,7 +261,8 @@ impl EntityContainerWrapper {
     async fn load_chunk_with_retries(&self, api: &Api, chunk: &[String]) -> Result<()> {
         let mut to_load: Vec<String> = chunk.to_vec();
         let mut backoff = std::time::Duration::from_millis(RETRY_INITIAL_BACKOFF_MS);
-        for attempt in 0..=MAX_LOAD_RETRIES {
+        let mut attempt = 0;
+        loop {
             if attempt > 0 {
                 tokio::time::sleep(backoff).await;
                 backoff *= 2;
@@ -277,6 +274,7 @@ impl EntityContainerWrapper {
                         "Error loading entities after {MAX_LOAD_RETRIES} retries: {e}"
                     ));
                 }
+                attempt += 1;
                 continue;
             }
             self.store_entity_chunk(&to_load, &mut entity_container);
@@ -299,8 +297,8 @@ impl EntityContainerWrapper {
                 return Ok(());
             }
             to_load = missing;
+            attempt += 1;
         }
-        Ok(())
     }
 
     /// Moves the loaded entities out of `entity_container` into the cache.
@@ -354,9 +352,8 @@ impl EntityContainerWrapper {
         if ids.is_empty() {
             return Ok(());
         }
-        if cfg!(test) {
-            log::warn!("ATTENTION: Trying to load items {ids:?}");
-        }
+        #[cfg(test)]
+        log::warn!("ATTENTION: Trying to load items {ids:?}");
 
         // Gate the whole batch on the circuit breaker (if attached). Recording
         // outcomes at the batch boundary — rather than per-chunk — matches how
@@ -473,6 +470,22 @@ impl EntityContainerWrapper {
         Some(())
     }
 
+    /// Non-deprecated claims, keeping only Preferred-rank ones when any exist.
+    fn preferred_claims<'a>(claims: &'a [&'a Statement]) -> Vec<&'a Statement> {
+        let candidates: Vec<&Statement> = claims
+            .iter()
+            .copied()
+            .filter(|s| *s.rank() != StatementRank::Deprecated)
+            .collect();
+        let has_preferred = candidates
+            .iter()
+            .any(|s| *s.rank() == StatementRank::Preferred);
+        candidates
+            .into_iter()
+            .filter(|s| !has_preferred || *s.rank() == StatementRank::Preferred)
+            .collect()
+    }
+
     /// Resolves a Wikidata formatter URL (property P1630) to a concrete external
     /// URL by substituting `$1` with the percent-encoded `id`.
     ///
@@ -484,30 +497,14 @@ impl EntityContainerWrapper {
     pub fn external_id_url(&self, prop: &str, id: &str) -> Option<String> {
         let pi = self.get_entity(prop)?;
         let claims = pi.claims_with_property(FORMATTER_URL_PROPERTY);
-        let candidates: Vec<_> = claims
-            .iter()
-            .filter(|s| *s.rank() != StatementRank::Deprecated)
-            .collect();
-        let has_preferred = candidates
-            .iter()
-            .any(|s| *s.rank() == StatementRank::Preferred);
-
         let encoded_id = utf8_percent_encode(id, EXTERNAL_ID_ESCAPE).to_string();
-        candidates
-            .into_iter()
-            .filter(|s| !has_preferred || *s.rank() == StatementRank::Preferred)
-            .find_map(|s| {
-                let data_value = s.main_snak().data_value().to_owned()?;
-                match data_value.value() {
-                    Value::StringValue(s2) => Some(s2.replace("$1", &encoded_id)),
-                    Value::Coordinate(_)
-                    | Value::MonoLingual(_)
-                    | Value::Entity(_)
-                    | Value::EntitySchema(_)
-                    | Value::Quantity(_)
-                    | Value::Time(_) => None,
-                }
-            })
+        Self::preferred_claims(&claims).into_iter().find_map(|s| {
+            let data_value = s.main_snak().data_value();
+            match data_value.as_ref()?.value() {
+                Value::StringValue(s2) => Some(s2.replace("$1", &encoded_id)),
+                _ => None,
+            }
+        })
     }
 
     /// Returns a unit's symbol (property P5061), preferring `language`, then
@@ -519,25 +516,11 @@ impl EntityContainerWrapper {
     pub fn get_unit_symbol(&self, unit_id: &str, language: &str) -> Option<String> {
         let unit = self.get_entity(unit_id)?;
         let claims = unit.claims_with_property(UNIT_SYMBOL_PROPERTY);
-        let candidates: Vec<_> = claims
-            .iter()
-            .filter(|s| *s.rank() != StatementRank::Deprecated)
-            .collect();
-        let has_preferred = candidates
-            .iter()
-            .any(|s| *s.rank() == StatementRank::Preferred);
-
-        let symbols: Vec<(&str, &str)> = candidates
+        let symbols: Vec<(&str, &str)> = Self::preferred_claims(&claims)
             .into_iter()
-            .filter(|s| !has_preferred || *s.rank() == StatementRank::Preferred)
             .filter_map(|s| match s.main_snak().data_value().as_ref()?.value() {
                 Value::MonoLingual(m) => Some((m.language(), m.text())),
-                Value::StringValue(_)
-                | Value::Coordinate(_)
-                | Value::Entity(_)
-                | Value::EntitySchema(_)
-                | Value::Quantity(_)
-                | Value::Time(_) => None,
+                _ => None,
             })
             .collect();
 
@@ -550,17 +533,12 @@ impl EntityContainerWrapper {
     }
 
     pub fn get_datatype_for_property(&self, prop: &str) -> SnakDataType {
-        #[allow(clippy::collapsible_match)]
-        match self.get_entity(prop) {
-            Some(entity) => match &entity.0 {
-                Entity::Property(p) => match p.datatype() {
-                    Some(t) => t.to_owned(),
-                    None => SnakDataType::String,
-                },
-                _ => SnakDataType::String,
-            },
-            None => SnakDataType::String,
-        }
+        self.get_entity(prop)
+            .and_then(|entity| match &entity.0 {
+                Entity::Property(p) => p.datatype().as_ref().cloned(),
+                _ => None,
+            })
+            .unwrap_or(SnakDataType::String)
     }
 
     #[must_use]

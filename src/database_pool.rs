@@ -37,8 +37,7 @@ impl DatabasePool {
 
     /// Gets a database connection from the pool.
     pub async fn get_conn(&self) -> Result<Conn> {
-        let ret = self.pool.connect().await?;
-        Ok(ret)
+        Ok(self.pool.connect().await?)
     }
 
     /// Wraps a DB operation with the configured query timeout.

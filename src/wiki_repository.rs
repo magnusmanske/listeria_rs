@@ -69,9 +69,13 @@ impl WikiRepository {
                     .await?;
                 Ok(rows
                     .into_iter()
-                    .map(Wiki::from_row)
-                    .filter_map(|wiki| wiki.ok())
-                    .map(|wiki| (wiki.name().to_string(), wiki))
+                    .filter_map(|row| match Wiki::from_row(row) {
+                        Ok(wiki) => Some((wiki.name().to_string(), wiki)),
+                        Err(e) => {
+                            log::warn!("Skipping wiki row: {e}");
+                            None
+                        }
+                    })
                     .collect())
             })
             .await
@@ -88,9 +92,7 @@ impl WikiRepository {
         }
         self.pool
             .with_timeout("add_wikis", || async {
-                let placeholders = std::iter::repeat_n("(?,'ACTIVE')", new_wikis.len())
-                    .collect::<Vec<_>>()
-                    .join(",");
+                let placeholders = vec!["(?,'ACTIVE')"; new_wikis.len()].join(",");
                 let sql =
                     format!("INSERT IGNORE INTO `wikis` (`name`,`status`) VALUES {placeholders}");
                 self.pool
@@ -155,9 +157,7 @@ impl WikiRepository {
             self.pool
                 .with_timeout("add_pages_for_wiki_chunk", || async {
                     let element = format!("({wiki_id},?,'WAITING','','')");
-                    let placeholders = std::iter::repeat_n(element.as_str(), chunk.len())
-                        .collect::<Vec<_>>()
-                        .join(",");
+                    let placeholders = vec![element.as_str(); chunk.len()].join(",");
                     let sql = format!(
                         "INSERT IGNORE INTO `pagestatus` (`wiki`,`page`,`status`,`query_sparql`,`message`) VALUES {placeholders}"
                     );

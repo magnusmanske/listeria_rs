@@ -253,17 +253,12 @@ impl SparqlResults {
     }
 
     fn set_main_variable(&mut self, result: &SparqlApiResult) {
-        self.sparql_main_variable = None;
-        if let Some(arr) = result.head().get("vars") {
-            // Insist on ?item
-            let required_variable_name = "item";
-            for v in arr {
-                if required_variable_name == v {
-                    self.sparql_main_variable = Some(required_variable_name.to_string());
-                    break;
-                }
-            }
-        }
+        // Insist on ?item
+        let has_item = result
+            .head()
+            .get("vars")
+            .is_some_and(|vars| vars.iter().any(|v| v.as_str() == "item"));
+        self.sparql_main_variable = has_item.then(|| "item".to_string());
     }
 
     pub async fn expand_sparql_templates(&self, sparql: &mut String) -> Result<()> {

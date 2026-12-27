@@ -9,7 +9,7 @@ use crate::page_to_process::PageToProcess;
 use crate::wiki_page_result::PageStatus;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use wikimisc::mysql_async::{from_row, params, prelude::*};
+use wikimisc::mysql_async::{params, prelude::*};
 
 #[derive(Debug, Clone)]
 pub struct PageStatusRepository {
@@ -39,8 +39,7 @@ impl PageStatusRepository {
     pub async fn reset_running(&self) -> Result<()> {
         self.pool
             .with_timeout("reset_running", || async {
-                let now: DateTime<Utc> = Utc::now();
-                let timestamp = now.format("%Y%m%d%H%M%S").to_string();
+                let timestamp = Self::timestamp_now();
                 // `timestamp` here is the original RUNNING-since value preserved
                 // inside the message via SQL CONCAT, while the row's `timestamp`
                 // column is bumped to NOW (consistent with every other status
@@ -66,7 +65,7 @@ impl PageStatusRepository {
         self.pool
             .with_timeout("clear_deleted", || async {
                 let sql = "DELETE FROM `pagestatus` WHERE `status`='DELETED'";
-                self.pool.get_conn().await?.exec_iter(sql, ()).await?;
+                self.pool.get_conn().await?.exec_drop(sql, ()).await?;
                 Ok(())
             })
             .await
@@ -82,7 +81,7 @@ impl PageStatusRepository {
                 let sql = "UPDATE `pagestatus` SET `status`='FAIL', \
                            `message`='cleared from DEFERRED on bot startup' \
                            WHERE `status`='DEFERRED'";
-                self.pool.get_conn().await?.exec_iter(sql, ()).await?;
+                self.pool.get_conn().await?.exec_drop(sql, ()).await?;
                 Ok(())
             })
             .await
@@ -152,23 +151,27 @@ impl PageStatusRepository {
             .await
     }
 
-    /// `YYYYMMDDHHMMSS` for now, the format of the `timestamp` column.
+    /// `YYYYMMDDHHMMSS`, the format of the `timestamp` column.
+    fn format_timestamp(time: DateTime<Utc>) -> String {
+        time.format("%Y%m%d%H%M%S").to_string()
+    }
+
+    /// `YYYYMMDDHHMMSS` for now.
     fn timestamp_now() -> String {
-        Utc::now().format("%Y%m%d%H%M%S").to_string()
+        Self::format_timestamp(Utc::now())
     }
 
     /// [`Self::timestamp_now`] shifted `delay_sec` seconds into the future.
     fn timestamp_after(delay_sec: u64) -> String {
         let delay = i64::try_from(delay_sec).unwrap_or(i64::MAX);
-        Utc::now()
+        let time = Utc::now()
             .checked_add_signed(chrono::Duration::seconds(delay))
-            .unwrap_or_else(Utc::now)
-            .format("%Y%m%d%H%M%S")
-            .to_string()
+            .unwrap_or_else(Utc::now);
+        Self::format_timestamp(time)
     }
 
     /// Writes one status row. `priority` is a SQL fragment: `` `priority` ``
-    /// keeps the current value (RUNNING), `'0'` and `'1'` reset it.
+    /// keeps the current value (RUNNING), `0` and `1` reset it.
     async fn set_page_status(
         &self,
         page: &str,
@@ -203,9 +206,7 @@ impl PageStatusRepository {
                 self.pool
                     .get_conn()
                     .await?
-                    .exec_iter(sql.as_str(), p)
-                    .await?
-                    .map_and_drop(from_row::<String>)
+                    .exec_drop(sql.as_str(), p)
                     .await?;
                 Ok(())
             })
@@ -218,18 +219,16 @@ impl PageStatusRepository {
     pub async fn has_page(&self, wiki_id: u64, page: &str) -> Result<bool> {
         self.pool
             .with_timeout("has_page", || async {
-                let pages = self
+                let row: Option<u64> = self
                     .pool
                     .get_conn()
                     .await?
-                    .exec_iter(
-                        "SELECT `page` FROM `pagestatus` WHERE `wiki`=:wiki_id AND `page`=:page LIMIT 1",
+                    .exec_first(
+                        "SELECT 1 FROM `pagestatus` WHERE `wiki`=:wiki_id AND `page`=:page LIMIT 1",
                         params! {wiki_id, page},
                     )
-                    .await?
-                    .map_and_drop(from_row::<String>)
                     .await?;
-                Ok(!pages.is_empty())
+                Ok(row.is_some())
             })
             .await
     }
@@ -267,17 +266,10 @@ impl PageStatusRepository {
         ids: &str,
         ignore_status: &str,
     ) -> Result<Option<PageToProcess>> {
-        let sql = format!(
-            "SELECT pagestatus.id,pagestatus.page,pagestatus.status,wikis.name AS wiki
-            FROM pagestatus,wikis
-            WHERE priority=1
-            AND wikis.id=pagestatus.wiki
-            AND wikis.status='ACTIVE'
-            AND pagestatus.status NOT IN ({ignore_status})
-            AND pagestatus.id NOT IN ({ids})
-            AND pagestatus.timestamp <= :now
-            ORDER BY pagestatus.timestamp
-            LIMIT 1"
+        let sql = Self::queued_page_sql(
+            "priority=1 AND wikis.id=pagestatus.wiki",
+            ids,
+            ignore_status,
         );
         Ok(self.get_page_for_sql(&sql, Self::timestamp_now()).await)
     }
@@ -291,18 +283,22 @@ impl PageStatusRepository {
         ids: &str,
         ignore_status: &str,
     ) -> Result<Option<PageToProcess>> {
-        let sql = format!(
+        let sql = Self::queued_page_sql("pagestatus.wiki=wikis.id", ids, ignore_status);
+        Ok(self.get_page_for_sql(&sql, Self::timestamp_now()).await)
+    }
+
+    fn queued_page_sql(join: &str, ids: &str, ignore_status: &str) -> String {
+        format!(
             "SELECT pagestatus.id,pagestatus.page,pagestatus.status,wikis.name AS wiki
             FROM pagestatus,wikis
-            WHERE pagestatus.wiki=wikis.id
+            WHERE {join}
             AND wikis.status='ACTIVE'
             AND pagestatus.status NOT IN ({ignore_status})
             AND pagestatus.id NOT IN ({ids})
             AND pagestatus.timestamp <= :now
             ORDER BY pagestatus.timestamp
             LIMIT 1"
-        );
-        Ok(self.get_page_for_sql(&sql, Self::timestamp_now()).await)
+        )
     }
 
     async fn get_page_for_sql(&self, sql: &str, now: String) -> Option<PageToProcess> {
@@ -323,13 +319,10 @@ impl PageStatusRepository {
                 Ok(rows.into_iter().next())
             })
             .await;
-        match result {
-            Ok(page) => page,
-            Err(e) => {
-                log::warn!("get_page_for_sql: {e}");
-                None
-            }
-        }
+        result.unwrap_or_else(|e| {
+            log::warn!("get_page_for_sql: {e}");
+            None
+        })
     }
 }
 

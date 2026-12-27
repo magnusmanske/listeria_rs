@@ -195,11 +195,7 @@ impl WikiApis {
             .keys()
             .cloned()
             .collect();
-        let new_wikis: Vec<String> = current_wikis
-            .iter()
-            .filter(|wiki| !existing_wikis.contains(*wiki))
-            .cloned()
-            .collect();
+        let new_wikis = Self::new_names(&current_wikis, &existing_wikis);
         if !new_wikis.is_empty() {
             log::info!("Adding {new_wikis:?}");
         }
@@ -212,8 +208,7 @@ impl WikiApis {
         let q = self.config.get_template_start_q();
         let api = self.config.get_default_wbapi()?;
         let start_template_entity = self.load_entity_from_id(api, q).await?;
-        let current_wikis: Vec<String> = Self::get_all_wikis_with_template(&start_template_entity);
-        Ok(current_wikis)
+        Ok(Self::get_all_wikis_with_template(&start_template_entity))
     }
 
     /// Returns the Wikidata item for a given template
@@ -238,11 +233,7 @@ impl WikiApis {
             .await?
             .into_iter()
             .collect();
-        let new_pages: Vec<String> = current_pages
-            .iter()
-            .filter(|page| !existing_pages.contains(*page))
-            .cloned()
-            .collect();
+        let new_pages = Self::new_names(&current_pages, &existing_pages);
         if !new_pages.is_empty() {
             let wiki_id = self.wiki_repo.get_wiki_id(wiki).await?;
             log::info!("Adding {} pages for {wiki}", new_pages.len());
@@ -279,24 +270,31 @@ impl WikiApis {
                 (template_start,),
             )
             .await?;
-        let current_pages: Vec<String> = rows
+        Ok(rows
             .iter()
             .filter(|(nsid, _title)| self.config.can_edit_namespace(wiki, *nsid))
             .map(|(nsid, title)| Title::new(title, *nsid))
             .filter_map(|title| title.full_with_underscores(&mw_api))
-            .collect();
-        Ok(current_pages)
+            .collect())
     }
 
     /// Updates the pages on all wikis in the database
     pub async fn update_all_wikis(&self) -> Result<()> {
         let wikis = self.get_all_wikis_in_database().await?;
-        for (name, _wiki) in wikis {
+        for name in wikis.into_keys() {
             if let Err(e) = self.update_pages_on_wiki(&name).await {
                 log::warn!("Problem with {name}: {e}");
             }
         }
         Ok(())
+    }
+
+    fn new_names(current: &[String], existing: &HashSet<String>) -> Vec<String> {
+        current
+            .iter()
+            .filter(|name| !existing.contains(*name))
+            .cloned()
+            .collect()
     }
 
     /// Returns all the wikis in the database (delegates to `WikiRepository`
