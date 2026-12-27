@@ -54,12 +54,7 @@ impl ListeriaBot for ListeriaBotSingle {
         Ok(())
     }
     async fn run_single_bot(&self, page: PageToProcess) -> Result<WikiPageResult> {
-        let Some(bot) = self.create_bot_for_wiki(page.wiki()).await else {
-            return Err(anyhow!(
-                "ListeriaBot::run_single_bot: No such wiki '{}'",
-                page.wiki()
-            ));
-        };
+        let bot = self.create_bot_for_wiki(page.wiki()).await?;
         if !self.config().quiet() {
             log::info!("Running bot on {}", page.title());
         }
@@ -97,11 +92,11 @@ impl ListeriaBot for ListeriaBotSingle {
 }
 
 impl ListeriaBotSingle {
-    async fn create_bot_for_wiki(&self, wiki: &str) -> Option<Arc<ListeriaBotWiki>> {
+    async fn create_bot_for_wiki(&self, wiki: &str) -> Result<Arc<ListeriaBotWiki>> {
         if let Some(bot) = self.the_bot.get() {
-            return Some(Arc::clone(bot));
+            return Ok(Arc::clone(bot));
         }
-        let mw_api = self.config.get_default_wbapi().ok()?.clone();
+        let mw_api = self.config.get_default_wbapi()?.clone();
         let wiki = wiki.to_string();
         let config = self.config.clone();
         let bot = self
@@ -110,7 +105,7 @@ impl ListeriaBotSingle {
                 Arc::new(ListeriaBotWiki::new_with_direct_api(&wiki, mw_api, config))
             })
             .await;
-        Some(Arc::clone(bot))
+        Ok(Arc::clone(bot))
     }
 
     async fn load_more_pages(&self, paging: &mut Paging) -> Result<()> {

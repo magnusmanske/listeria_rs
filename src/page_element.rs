@@ -62,7 +62,16 @@ impl PageElement {
             } else {
                 Self::extract_text_segment(text, match_end.end(), text.len())?
             },
-            list: ListeriaList::new(template, page.page_params()).ok()?,
+            list: match ListeriaList::new(template, page.page_params()) {
+                Ok(list) => list,
+                Err(e) => {
+                    log::warn!(
+                        "Could not create list for {}: {e}",
+                        page.page_params().page()
+                    );
+                    return None;
+                }
+            },
             is_just_text: false,
             wrote_tabbed_data: false,
             migration_applied: false,
@@ -81,7 +90,16 @@ impl PageElement {
 
         let template_text =
             Self::extract_text_segment(text, match_start.end(), template_start_end_bytes - 2)?;
-        let template = Template::new_from_params(&template_text).ok()?;
+        let template = match Template::new_from_params(&template_text) {
+            Ok(template) => template,
+            Err(e) => {
+                log::warn!(
+                    "Could not parse template on {}: {e}",
+                    page.page_params().page()
+                );
+                return None;
+            }
+        };
 
         Self::build_page_element(
             text,

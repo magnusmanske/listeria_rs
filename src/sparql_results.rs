@@ -288,9 +288,13 @@ impl SparqlResults {
             .map_err(|_| {
                 anyhow::anyhow!("expandtemplates timed out after {}s", timeout.as_secs())
             })??;
-        if let Some(s) = j["expandtemplates"]["wikitext"].as_str() {
-            *sparql = s.to_string();
-        }
+        let expanded = j["expandtemplates"]["wikitext"].as_str().ok_or_else(|| {
+            anyhow::anyhow!(
+                "expandtemplates returned no wikitext for {}",
+                self.page_params.page()
+            )
+        })?;
+        *sparql = expanded.to_string();
         Ok(())
     }
 
