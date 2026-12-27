@@ -78,6 +78,33 @@ fn mw_circuit_open(wiki: &str) -> anyhow::Error {
     .into()
 }
 
+/// Runs one MediaWiki API call through the page wiki's circuit breaker and the
+/// shared retry policy; `should_retry` decides which failures are tried again.
+async fn mw_api_call<T, F, Fut>(
+    page: &ListeriaPage,
+    operation: &str,
+    should_retry: impl Fn(&MediaWikiError) -> bool,
+    call: F,
+) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, MediaWikiError>>,
+{
+    let wiki = page.page_params().wiki().to_string();
+    let breaker = page.page_params().config().mw_api_circuit_breaker(&wiki);
+    with_breaker(
+        &breaker,
+        || mw_circuit_open(&wiki),
+        || async {
+            mw_api_retry_policy()
+                .run_if(operation, should_retry, call)
+                .await
+                .map_err(mw_api_error)
+        },
+    )
+    .await
+}
+
 /// MediaWiki's default `$wgMaxArticleSize` (2048 KiB). Edits above this are
 /// rejected by the API with an opaque error, and historically the page could
 /// end up truncated mid-wikitext, destroying content after
@@ -136,26 +163,12 @@ impl PageOperations {
                 params.insert("page".to_string(), page.page_params().page().to_string());
             }
         }
-        let wiki = page.page_params().wiki().to_string();
-        let breaker = page.page_params().config().mw_api_circuit_breaker(&wiki);
-        let result = with_breaker(
-            &breaker,
-            || mw_circuit_open(&wiki),
-            || async {
-                mw_api_retry_policy()
-                    .run_if(
-                        "load_page_as",
-                        |_| true,
-                        || async {
-                            page.page_params()
-                                .mw_api()
-                                .post_query_api_json(&params)
-                                .await
-                        },
-                    )
-                    .await
-                    .map_err(mw_api_error)
-            },
+        let api = page.page_params().mw_api().clone();
+        let result = mw_api_call(
+            page,
+            "load_page_as",
+            |_| true,
+            || api.post_query_api_json(&params),
         )
         .await
         .map_err(|e| Self::fail(page, &e))?;
@@ -246,19 +259,11 @@ impl PageOperations {
         // calls, although an edit is not idempotent: a POST that landed but whose response was
         // lost is sent again. When `basetimestamp` is set (above), such a
         // repeat becomes an edit conflict rather than a duplicate edit.
-        let j = with_breaker(
-            &breaker,
-            || mw_circuit_open(&wiki),
-            || async {
-                mw_api_retry_policy()
-                    .run_if(
-                        "save_wikitext_to_page",
-                        |e| !is_maxlag(e),
-                        || async { api.post_query_api_json(&params).await },
-                    )
-                    .await
-                    .map_err(mw_api_error)
-            },
+        let j = mw_api_call(
+            page,
+            "save_wikitext_to_page",
+            |e| !is_maxlag(e),
+            || api.post_query_api_json(&params),
         )
         .await?;
         match j["error"].as_object() {
@@ -391,26 +396,12 @@ impl PageOperations {
                 .map(|x| (x.0.to_string(), x.1.to_string()))
                 .collect();
 
-        let wiki = page.page_params().wiki().to_string();
-        let breaker = page.page_params().config().mw_api_circuit_breaker(&wiki);
-        with_breaker(
-            &breaker,
-            || mw_circuit_open(&wiki),
-            || async {
-                mw_api_retry_policy()
-                    .run_if(
-                        "purge_page",
-                        |_| true,
-                        || async {
-                            page.page_params()
-                                .mw_api()
-                                .get_query_api_json(&params)
-                                .await
-                        },
-                    )
-                    .await
-                    .map_err(mw_api_error)
-            },
+        let api = page.page_params().mw_api().clone();
+        mw_api_call(
+            page,
+            "purge_page",
+            |_| true,
+            || api.get_query_api_json(&params),
         )
         .await?;
         Ok(())
