@@ -322,6 +322,34 @@ impl ListeriaList {
             .with_sites(sites)
     }
 
+    fn sort_properties(&self) -> impl Iterator<Item = &String> {
+        self.params.sort().iter().filter_map(|mode| match mode {
+            SortMode::Property(prop) => Some(prop),
+            _ => None,
+        })
+    }
+
+    fn sort_sparql_variables(&self) -> impl Iterator<Item = &String> {
+        self.params.sort().iter().filter_map(|mode| match mode {
+            SortMode::SparqlVariable(variable) => Some(variable),
+            _ => None,
+        })
+    }
+
+    const fn section_property(&self) -> Option<&String> {
+        match self.params.section() {
+            SectionType::Property(prop) => Some(prop),
+            _ => None,
+        }
+    }
+
+    const fn section_sparql_variable(&self) -> Option<&String> {
+        match self.params.section() {
+            SectionType::SparqlVariable(variable) => Some(variable),
+            _ => None,
+        }
+    }
+
     /// The properties whose statements this list reads: those its columns
     /// show, and those it sorts and sections by.
     fn properties_read(&self) -> HashSet<String> {
@@ -342,15 +370,10 @@ impl ListeriaList {
             | ColumnType::File(FileSource::Field(_))
             | ColumnType::Unknown => None,
         });
-        let sort = self.params.sort().iter().filter_map(|mode| match mode {
-            SortMode::Property(p) => Some(p.clone()),
-            _ => None,
-        });
-        let section = match self.params.section() {
-            SectionType::Property(p) => Some(p.clone()),
-            _ => None,
-        };
-        columns.chain(sort).chain(section).collect()
+        columns
+            .chain(self.sort_properties().cloned())
+            .chain(self.section_property().cloned())
+            .collect()
     }
 
     pub fn language(&self) -> &str {
@@ -489,15 +512,10 @@ impl ListeriaList {
             .columns
             .iter()
             .filter_map(|c| c.obj().field_variable().map(str::to_string));
-        let sort = self.params.sort().iter().filter_map(|mode| match mode {
-            SortMode::SparqlVariable(variable) => Some(variable.clone()),
-            _ => None,
-        });
-        let section = match self.params.section() {
-            SectionType::SparqlVariable(variable) => Some(variable.clone()),
-            _ => None,
-        };
-        columns.chain(sort).chain(section).collect()
+        columns
+            .chain(self.sort_sparql_variables().cloned())
+            .chain(self.section_sparql_variable().cloned())
+            .collect()
     }
 
     pub async fn run_query(&mut self) -> Result<()> {
@@ -969,29 +987,18 @@ impl ListeriaList {
     }
 
     fn gather_items_section(&self) -> Vec<String> {
-        let prop = match self.params.section() {
-            SectionType::Property(p) => p.clone(),
-            // SPARQL variable sections read their value straight from the
-            // result row, so nothing extra needs loading from Wikidata.
-            SectionType::SparqlVariable(_v) => return Vec::new(),
-            SectionType::None => return Vec::new(),
-        };
-        self.gather_items_for_property(&prop)
+        // SPARQL variable sections read their value straight from the result
+        // row, so nothing extra needs loading from Wikidata.
+        match self.section_property() {
+            Some(prop) => self.gather_items_for_property(prop),
+            None => Vec::new(),
+        }
     }
 
     fn gather_items_sort(&self) -> Vec<String> {
-        let props: Vec<String> = self
-            .params
-            .sort()
-            .iter()
-            .filter_map(|mode| match mode {
-                SortMode::Property(prop) => Some(prop.clone()),
-                _ => None,
-            })
-            .collect();
         let mut ret = Vec::new();
-        for prop in props {
-            ret.extend(self.gather_items_for_property(&prop));
+        for prop in self.sort_properties() {
+            ret.extend(self.gather_items_for_property(prop));
         }
         ret
     }
@@ -1006,18 +1013,11 @@ impl ListeriaList {
                 );
             }
         }
-        entities_to_load.extend(self.params.sort().iter().filter_map(|mode| match mode {
-            SortMode::Property(prop) => Some(prop.clone()),
-            _ => None,
-        }));
-
-        match self.params.section() {
-            SectionType::Property(prop) => {
-                entities_to_load.push(prop.to_owned());
-            }
-            // SPARQL variable sections use the SPARQL-provided value directly
-            // and therefore do not require loading any additional entities.
-            SectionType::SparqlVariable(_) | SectionType::None => {}
+        entities_to_load.extend(self.sort_properties().cloned());
+        // SPARQL variable sections use the SPARQL-provided value directly and
+        // therefore do not require loading any additional entities.
+        if let Some(prop) = self.section_property() {
+            entities_to_load.push(prop.to_owned());
         }
         // Deduplicate before loading: items like "depicts" (P180) can appear hundreds of
         // times across many rows, and without dedup the list sent to the API inflates to
@@ -1459,6 +1459,14 @@ mod tests {
             mock_server_returning(RESULT).await
         }
 
+        fn endpoint_for(server: &MockServer) -> SparqlEndpoint {
+            SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()))
+        }
+
+        fn strings(v: &[&str]) -> Vec<String> {
+            v.iter().map(|s| (*s).to_string()).collect()
+        }
+
         async fn mock_server_returning(result: &str) -> MockServer {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
@@ -1528,7 +1536,7 @@ mod tests {
             // Blazegraph features runs on the configured QLever endpoint and
             // records the migration for the template edit.
             let server = mock_server().await;
-            let endpoint = SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()));
+            let endpoint = endpoint_for(&server);
             let config = cached_config_clone()
                 .await
                 .with_sparql_endpoint("qlever", endpoint)
@@ -1553,7 +1561,7 @@ mod tests {
             // `{{!}}` is a pipe in the query. A query that needs no rewrite
             // keeps its text; only `sparql_endpoint=` is added.
             let server = mock_server().await;
-            let endpoint = SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()));
+            let endpoint = endpoint_for(&server);
             let config = cached_config_clone()
                 .await
                 .with_sparql_endpoint("qlever", endpoint)
@@ -1575,7 +1583,7 @@ mod tests {
         #[tokio::test]
         async fn test_explicit_endpoint_is_not_migrated() {
             let server = mock_server().await;
-            let endpoint = SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()));
+            let endpoint = endpoint_for(&server);
             let config = cached_config_clone()
                 .await
                 .with_sparql_endpoint("mock", endpoint.clone())
@@ -1632,8 +1640,7 @@ mod tests {
         #[tokio::test]
         async fn test_template_selects_configured_endpoint() {
             let server = mock_server().await;
-            let endpoint = SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()))
-                .with_prefix("m", "http://m/");
+            let endpoint = endpoint_for(&server).with_prefix("m", "http://m/");
             let config = cached_config_clone()
                 .await
                 .with_sparql_endpoint("mock", endpoint);
@@ -1652,8 +1659,7 @@ mod tests {
             // A list on the scholarly graph still looks up regions in the main one.
             let main = mock_server().await;
             let scholarly = MockServer::start().await;
-            let at =
-                |server: &MockServer| SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()));
+            let at = |server: &MockServer| endpoint_for(server);
             let config = cached_config_clone()
                 .await
                 .with_sparql_endpoint("scholarly", at(&scholarly))
@@ -1671,7 +1677,7 @@ mod tests {
         #[tokio::test]
         async fn test_template_endpoint_overrides_single_wiki_query_endpoint() {
             let server = mock_server().await;
-            let endpoint = SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()));
+            let endpoint = endpoint_for(&server);
             let config = cached_config_clone()
                 .await
                 .with_single_wiki_sparql("http://127.0.0.1:9/unused", "")
@@ -1704,7 +1710,6 @@ mod tests {
                 "|columns=item,label/ja,description/fr/de,alias/es,sitelink/frwikisource,P39/P580,P39/Q41582/P582,P18|references=all|language=nl",
             )
             .await;
-            let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
             let expected = EntityProjection::default()
                 .with_properties(strings(&["P39", "P18"]))
                 .with_qualifiers(strings(&["P580", "P582"]))
@@ -1721,7 +1726,6 @@ mod tests {
             // No language/sitelink columns: the list's own language and wiki;
             // no references unless asked for.
             let list = list_with(cached_config_clone().await, "|columns=label,P31").await;
-            let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
             let language = list.language().to_string();
             let expected = EntityProjection::default()
                 .with_properties(strings(&["P31"]))
@@ -1755,7 +1759,7 @@ mod tests {
 
         async fn run_query_with_max_list_items(max: usize) -> Result<()> {
             let server = mock_server_returning(RESULT_TWO_ITEMS).await;
-            let endpoint = SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()));
+            let endpoint = endpoint_for(&server);
             let config = cached_config_clone()
                 .await
                 .with_sparql_endpoint("mock", endpoint)
@@ -1786,7 +1790,7 @@ mod tests {
             // Three rows in three columns: the item count (two distinct items)
             // is fine, but the list is too wide for its cell budget.
             let server = mock_server_returning(RESULT_TWO_ITEMS).await;
-            let endpoint = SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()));
+            let endpoint = endpoint_for(&server);
             let config = cached_config_clone()
                 .await
                 .with_sparql_endpoint("mock", endpoint)
@@ -1810,7 +1814,7 @@ mod tests {
         #[tokio::test]
         async fn test_cell_limit_is_inclusive() {
             let server = mock_server_returning(RESULT_TWO_ITEMS).await;
-            let endpoint = SparqlEndpoint::new(format!("{}{MOCK_PATH}", server.uri()));
+            let endpoint = endpoint_for(&server);
             let config = cached_config_clone()
                 .await
                 .with_sparql_endpoint("mock", endpoint)
