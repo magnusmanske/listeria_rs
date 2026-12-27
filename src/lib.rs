@@ -59,6 +59,7 @@ pub mod wiki_repository;
 #[cfg(test)]
 pub mod test_utils;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use wikimisc::mediawiki::api::Api;
 
@@ -68,3 +69,11 @@ pub const LISTERIA_USER_AGENT: &str = wikimisc::user_agent!(
     name = "ListeriaBot",
     "https://listeria.toolforge.org/; magnusmanske@googlemail.com"
 );
+
+/// A MediaWiki API parameter map from `(key, value)` pairs.
+pub(crate) fn api_params(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+    pairs
+        .iter()
+        .map(|(key, value)| ((*key).to_string(), (*value).to_string()))
+        .collect()
+}

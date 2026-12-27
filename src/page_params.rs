@@ -4,7 +4,6 @@ use crate::{ApiArc, configuration::Configuration};
 use anyhow::Result;
 use dashmap::DashMap;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 use wikimisc::mediawiki::api::Api;
 
@@ -105,11 +104,7 @@ impl PageParams {
         if let Some(language) = PAGE_LANGUAGE_CACHE.get(&key) {
             return language.clone();
         }
-        let params: HashMap<String, String> =
-            [("action", "query"), ("prop", "info"), ("titles", page)]
-                .into_iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect();
+        let params = crate::api_params(&[("action", "query"), ("prop", "info"), ("titles", page)]);
         let result = match api.get_query_api_json(&params).await {
             Ok(result) => result,
             Err(e) => {
@@ -150,14 +145,11 @@ impl PageParams {
         if let Some(keyword) = IMAGE_CENTER_KEYWORD_CACHE.get(&cache_key) {
             return keyword.clone();
         }
-        let params: HashMap<String, String> = [
+        let params = crate::api_params(&[
             ("action", "query"),
             ("meta", "siteinfo"),
             ("siprop", "magicwords"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+        ]);
         let response = match api.get_query_api_json(&params).await {
             Ok(response) => response,
             Err(e) => {

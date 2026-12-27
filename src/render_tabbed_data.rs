@@ -4,7 +4,6 @@ use crate::{coop, listeria_page::ListeriaPage, render_context::RenderContext, re
 use anyhow::{Result, anyhow};
 use regex::{Regex, RegexBuilder};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::LazyLock;
 use wikimisc::mediawiki::Api;
 
@@ -190,7 +189,7 @@ impl RendererTabbedData {
         let mut api = commons_api.clone();
         let token = api.get_edit_token().await?;
         let summary = format!("Listeria data for {}:{}", list.wiki(), list.page_title());
-        let params: HashMap<String, String> = [
+        let params = crate::api_params(&[
             ("action", "edit"),
             ("title", data_page.as_str()),
             ("summary", summary.as_str()),
@@ -198,10 +197,7 @@ impl RendererTabbedData {
             ("minor", "true"),
             ("recreate", "true"),
             ("token", token.as_str()),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+        ]);
         // No need to check if this is the same as the existing data; MW API will return OK but not actually edit
         let result = api.post_query_api_json_mut(&params).await?;
 

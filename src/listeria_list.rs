@@ -378,15 +378,13 @@ impl ListeriaList {
         // absent. That is what `local_page_exists` needs: a redirect already
         // leads to the right article, while a normal page with the same title
         // is a different topic (issues #48, #137).
-        let params: HashMap<String, String> = [
+        let titles = pages.join("|");
+        let params = crate::api_params(&[
             ("action", "query"),
             ("prop", ""),
-            ("titles", pages.join("|").as_str()),
+            ("titles", &titles),
             ("redirects", "1"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+        ]);
 
         let result = match self.page_params.mw_api().get_query_api_json(&params).await {
             Ok(result) => result,

@@ -5,12 +5,7 @@ use crate::listeria_error::ListeriaError;
 use crate::page_params::PageParams;
 use crate::telemetry;
 use anyhow::Result;
-use std::{
-    borrow::Cow,
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{borrow::Cow, collections::HashSet, sync::Arc, time::Duration};
 use wikimisc::{
     sparql_client::{SparqlClient, SparqlError},
     sparql_endpoint::SparqlEndpoint,
@@ -267,15 +262,12 @@ impl SparqlResults {
             return Ok(());
         }
         let api = self.page_params.mw_api();
-        let params: HashMap<String, String> = vec![
+        let params = crate::api_params(&[
             ("action", "expandtemplates"),
             ("title", self.page_params.page()),
             ("prop", "wikitext"),
             ("text", sparql),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+        ]);
         // The underlying reqwest client is already configured with
         // `api_timeout`, but a future refactor that swaps clients would
         // silently regress that bound. Wrap the call in a defensive outer

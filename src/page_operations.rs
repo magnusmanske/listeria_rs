@@ -5,7 +5,6 @@ use crate::page_element::PageElement;
 use crate::telemetry;
 use crate::wiki_page_result::{PageStatus, WikiPageResult};
 use anyhow::{Result, anyhow};
-use std::collections::HashMap;
 use std::fmt::Display;
 use std::time::Duration;
 use wikimisc::mediawiki::media_wiki_error::MediaWikiError;
@@ -149,10 +148,7 @@ impl PageOperations {
             return Ok(t.clone());
         }
 
-        let mut params: HashMap<String, String> = [("action", "parse"), ("prop", mode)]
-            .iter()
-            .map(|x| (x.0.to_string(), x.1.to_string()))
-            .collect();
+        let mut params = crate::api_params(&[("action", "parse"), ("prop", mode)]);
 
         match page.page_params().simulated_text() {
             Some(t) => {
@@ -236,17 +232,14 @@ impl PageOperations {
         )
         .await?;
         let summary = page_params.config().get_edit_summary(&wiki);
-        let mut params: HashMap<String, String> = vec![
+        let mut params = crate::api_params(&[
             ("action", "edit"),
             ("title", title),
             ("text", wikitext),
             ("summary", summary.as_str()),
-            ("token", &token),
+            ("token", token.as_str()),
             ("bot", "1"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+        ]);
         // Lost-update guard: when basetimestamp is set, MediaWiki rejects the
         // edit with an `editconflict` error if any other revision has been
         // saved since we read the page. Without this, a human edit between
@@ -314,16 +307,13 @@ impl PageOperations {
         if page.page_params().simulate() {
             return None;
         }
-        let mut params: HashMap<String, String> = [
+        let mut params = crate::api_params(&[
             ("action", "query"),
             ("prop", "revisions"),
             ("titles", page.page_params().page()),
             ("rvlimit", "1"),
             ("rvprop", "timestamp"),
-        ]
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+        ]);
         if let Some(user) = rvuser {
             params.insert("rvuser".to_string(), user.to_string());
         }
@@ -390,11 +380,8 @@ impl PageOperations {
             );
             return Ok(());
         }
-        let params: HashMap<String, String> =
-            [("action", "purge"), ("titles", page.page_params().page())]
-                .iter()
-                .map(|x| (x.0.to_string(), x.1.to_string()))
-                .collect();
+        let params =
+            crate::api_params(&[("action", "purge"), ("titles", page.page_params().page())]);
 
         let api = page.page_params().mw_api().clone();
         mw_api_call(

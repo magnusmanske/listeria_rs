@@ -6,7 +6,6 @@ use crate::listeria_bot_wiki::ListeriaBotWiki;
 use crate::page_to_process::PageToProcess;
 use crate::wiki_page_result::WikiPageResult;
 use anyhow::{Result, anyhow};
-use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{Mutex, OnceCell};
 
@@ -110,22 +109,17 @@ impl ListeriaBotSingle {
 
     async fn load_more_pages(&self, paging: &mut Paging) -> Result<()> {
         let api = self.config.get_default_wbapi()?;
-        let mut params: HashMap<String, String> = [
+        let template_title = format!(
+            "Template:{}",
+            self.config.get_local_template_title_start("wiki")?
+        );
+        let mut params = crate::api_params(&[
             ("action", "query"),
             ("prop", "transcludedin"),
             ("tishow", "!redirect"),
             ("tilimit", "500"),
-            (
-                "titles",
-                &format!(
-                    "Template:{}",
-                    self.config.get_local_template_title_start("wiki")?
-                ),
-            ),
-        ]
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+            ("titles", &template_title),
+        ]);
         if let Some(ticontinue) = &paging.ticontinue {
             params.insert("ticontinue".to_string(), ticontinue.clone());
         }

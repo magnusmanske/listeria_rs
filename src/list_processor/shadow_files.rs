@@ -69,14 +69,11 @@ impl super::ListProcessor {
                         .map(|file| format!("{prefix}:{file}"))
                         .collect::<Vec<_>>()
                         .join("|");
-                    let params: HashMap<String, String> = [
+                    let params = crate::api_params(&[
                         ("action", "query"),
                         ("prop", "imageinfo"),
                         ("titles", titles.as_str()),
-                    ]
-                    .into_iter()
-                    .map(|(k, v)| (k.to_string(), v.to_string()))
-                    .collect();
+                    ]);
                     match api.post_query_api_json(&params).await {
                         Ok(response) => Self::shadow_files_in_batch(&chunk, &prefix, &response),
                         Err(e) => {
