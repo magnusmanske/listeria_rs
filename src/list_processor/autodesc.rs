@@ -8,7 +8,8 @@ use std::collections::HashMap;
 impl super::ListProcessor {
     pub async fn fill_autodesc(list: &mut ListeriaList) -> Result<()> {
         // Two-phase: gather descriptions without holding &mut, then write them back.
-        let autodescs = Self::fill_autodesc_gather_descriptions(list).await?;
+        let entity_ids = Self::collect_autodesc_entity_ids(list);
+        let autodescs = Self::load_and_get_descriptions(list, entity_ids).await?;
         Self::fill_autodesc_set_descriptions(list, &autodescs);
         Ok(())
     }
@@ -30,13 +31,6 @@ impl super::ListProcessor {
         }
     }
 
-    async fn fill_autodesc_gather_descriptions(
-        list: &mut ListeriaList,
-    ) -> Result<HashMap<String, String>> {
-        let entity_ids = Self::collect_autodesc_entity_ids(list);
-        Self::load_and_get_descriptions(list, entity_ids).await
-    }
-
     fn collect_autodesc_entity_ids(list: &ListeriaList) -> Vec<String> {
         let mut entity_ids = Vec::new();
         for row in list.results().iter() {
@@ -48,6 +42,8 @@ impl super::ListProcessor {
                 }
             }
         }
+        entity_ids.sort_unstable();
+        entity_ids.dedup();
         entity_ids
     }
 
@@ -61,10 +57,17 @@ impl super::ListProcessor {
         list.ecw().load_entities(list.wb_api(), &entity_ids).await?;
         let mut autodescs = HashMap::new();
         for entity_id in entity_ids {
-            if let Some(entity) = list.ecw().get_entity(&entity_id)
-                && let Ok(desc) = list.get_autodesc_description(&entity).await
-            {
-                autodescs.insert(entity_id, desc);
+            let Some(entity) = list.ecw().get_entity(&entity_id) else {
+                continue;
+            };
+            match list.get_autodesc_description(&entity).await {
+                Ok(desc) => {
+                    autodescs.insert(entity_id, desc);
+                }
+                Err(e) if e.to_string() != "Not used" => {
+                    log::debug!("AutoDesc description for {entity_id}: {e}");
+                }
+                Err(_) => {}
             }
         }
         Ok(autodescs)

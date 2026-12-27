@@ -4,7 +4,7 @@ use crate::listeria_list::ListeriaList;
 use crate::result_cell_part::ResultCellPart;
 use anyhow::Result;
 use futures::StreamExt;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use wikimisc::sparql_value::SparqlValue;
 
 /// Region lookups in flight at once for one list. Every lookup is a SPARQL
@@ -22,9 +22,8 @@ impl super::ListProcessor {
         let entity_id2region = Self::process_regions_get_entity_id2region(list, entity_ids).await;
 
         for row in list.results_mut().iter_mut() {
-            let the_region = match entity_id2region.get(row.entity_id()) {
-                Some(r) => r,
-                None => continue,
+            let Some(the_region) = entity_id2region.get(row.entity_id()) else {
+                continue;
             };
             for cell in row.cells_mut().iter_mut() {
                 for part in cell.parts_mut().iter_mut() {
@@ -100,16 +99,12 @@ impl super::ListProcessor {
                 _ => continue,
             }
         }
-        if region.is_empty() {
-            None
-        } else {
-            Some(region)
-        }
+        (!region.is_empty()).then_some(region)
     }
 
     async fn process_regions_get_entity_id2region(
         list: &ListeriaList,
-        entity_ids: std::collections::HashSet<String>,
+        entity_ids: HashSet<String>,
     ) -> HashMap<String, String> {
         let mut entity_id2region = HashMap::new();
         let stream = futures::stream::iter(entity_ids).map(|entity_id| async move {

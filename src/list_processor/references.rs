@@ -15,11 +15,11 @@ impl super::ListProcessor {
         Ok(())
     }
 
-    fn collect_stated_in_items_from_references(list: &mut ListeriaList) -> Vec<String> {
+    fn collect_stated_in_items_from_references(list: &ListeriaList) -> Vec<String> {
         let mut items_to_load: Vec<String> = Vec::new();
-        for row in list.results_mut().iter_mut() {
-            for cell in row.cells_mut().iter_mut() {
-                for part_with_reference in cell.parts_mut().iter_mut() {
+        for row in list.results().iter() {
+            for cell in row.cells().iter() {
+                for part_with_reference in cell.parts().iter() {
                     Self::collect_stated_in_from_part(part_with_reference, &mut items_to_load);
                 }
             }

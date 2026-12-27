@@ -114,10 +114,8 @@ impl super::ListProcessor {
         };
         if sortkeys.len() != datatypes.len()
             || sortkeys.iter().any(|keys| keys.len() != result_count)
+            || results.len() != result_count
         {
-            return Err(anyhow!("process_sort_results: sortkeys length mismatch"));
-        }
-        if results.len() != result_count {
             return Err(anyhow!("process_sort_results: sortkeys length mismatch"));
         }
 

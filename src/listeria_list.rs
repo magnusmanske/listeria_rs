@@ -373,8 +373,12 @@ impl ListeriaList {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
 
-        let Ok(result) = self.page_params.mw_api().get_query_api_json(&params).await else {
-            return Vec::new();
+        let result = match self.page_params.mw_api().get_query_api_json(&params).await {
+            Ok(result) => result,
+            Err(e) => {
+                log::warn!("Could not check which pages exist on {}: {e}", self.wiki());
+                return Vec::new();
+            }
         };
 
         // Only the set of known titles is needed (the "from" side of any
@@ -408,7 +412,11 @@ impl ListeriaList {
     /// Whether `page` exists as a normal (non-redirect) local page. Redirects
     /// count as absent so red-link rendering leaves them alone.
     pub fn local_page_exists(&self, page: &str) -> bool {
-        *self.state.local_page_cache.get(page).unwrap_or(&false)
+        self.state
+            .local_page_cache
+            .get(page)
+            .copied()
+            .unwrap_or(false)
     }
 
     /// Formats a coordinate value to at most 6 decimal places, trimming trailing zeros.
@@ -939,7 +947,7 @@ impl ListeriaList {
         self.params.references()
     }
 
-    fn gather_items_for_property(&mut self, prop: &str) -> Vec<String> {
+    fn gather_items_for_property(&self, prop: &str) -> Vec<String> {
         let mut entities_to_load = Vec::new();
         for row in self.state.results.iter() {
             let Some(entity) = self.ecw.get_entity(row.entity_id()) else {
@@ -960,7 +968,7 @@ impl ListeriaList {
         entities_to_load
     }
 
-    fn gather_items_section(&mut self) -> Vec<String> {
+    fn gather_items_section(&self) -> Vec<String> {
         let prop = match self.params.section() {
             SectionType::Property(p) => p.clone(),
             // SPARQL variable sections read their value straight from the
@@ -971,7 +979,7 @@ impl ListeriaList {
         self.gather_items_for_property(&prop)
     }
 
-    fn gather_items_sort(&mut self) -> Vec<String> {
+    fn gather_items_sort(&self) -> Vec<String> {
         let props: Vec<String> = self
             .params
             .sort()
@@ -1028,16 +1036,10 @@ impl ListeriaList {
         }
 
         entities_to_load = self.gather_items_sort();
-        let mut v2 = self.gather_items_section();
-        entities_to_load.append(&mut v2);
-        match self
-            .ecw
+        entities_to_load.extend(self.gather_items_section());
+        self.ecw
             .load_entities(&self.wb_api, &entities_to_load)
             .await
-        {
-            Ok(ret) => Ok(ret),
-            Err(e) => Err(anyhow!("{e}")),
-        }
     }
 
     pub fn column(&self, column_id: usize) -> Option<&Column> {
@@ -1099,7 +1101,7 @@ impl ListeriaList {
         } else {
             ":d:".to_string()
         };
-        if entity_id.starts_with('p') || entity_id.starts_with('P') {
+        if entity_id.starts_with(['p', 'P']) {
             return format!("{prefix}Property:{entity_id}");
         }
         format!("{prefix}{entity_id}")

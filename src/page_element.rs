@@ -20,7 +20,6 @@ const LIST_END_MARKER: &str = "<!-- listeria-list-end -->";
 pub struct PageElement {
     before: String,
     template_start: String,
-    _inside: String,
     template_end: String,
     after: String,
     list: ListeriaList,
@@ -35,43 +34,6 @@ impl PageElement {
         // Regex match offsets are always UTF-8 char boundaries, but use `get`
         // defensively so that unexpected inputs return None instead of panicking.
         text.get(start..end).map(str::to_owned)
-    }
-
-    fn extract_template_text(
-        text: &str,
-        match_start: &regex::Match<'_>,
-        template_start_end_bytes: usize,
-    ) -> Option<String> {
-        Self::extract_text_segment(text, match_start.end(), template_start_end_bytes - 2)
-    }
-
-    fn create_template_from_text(template_text: &str) -> Option<Template> {
-        Template::new_from_params(template_text).ok()
-    }
-
-    fn extract_inside_text(
-        text: &str,
-        single_template: bool,
-        template_start_end_bytes: usize,
-        match_end: &regex::Match<'_>,
-    ) -> Option<String> {
-        if single_template {
-            Some(String::new())
-        } else {
-            Self::extract_text_segment(text, template_start_end_bytes, match_end.start())
-        }
-    }
-
-    fn extract_template_end_text(
-        text: &str,
-        single_template: bool,
-        match_end: &regex::Match<'_>,
-    ) -> Option<String> {
-        if single_template {
-            Some(String::new())
-        } else {
-            Self::extract_text_segment(text, match_end.start(), match_end.end())
-        }
     }
 
     fn build_page_element(
@@ -90,13 +52,11 @@ impl PageElement {
                 match_start.start(),
                 template_start_end_bytes,
             )?,
-            _inside: Self::extract_inside_text(
-                text,
-                single_template,
-                template_start_end_bytes,
-                &match_end,
-            )?,
-            template_end: Self::extract_template_end_text(text, single_template, &match_end)?,
+            template_end: if single_template {
+                String::new()
+            } else {
+                Self::extract_text_segment(text, match_end.start(), match_end.end())?
+            },
             after: if single_template {
                 Self::extract_text_segment(text, template_start_end_bytes, text.len())?
             } else {
@@ -113,18 +73,15 @@ impl PageElement {
         let (seperator_start, seperator_end) = Self::get_start_stop_separators(page)?;
 
         let (match_start, match_end, single_template) =
-            match Self::matches_from_separators(&seperator_start, text, &seperator_end) {
-                Ok(value) => value,
-                Err(value) => return value,
-            };
+            Self::matches_from_separators(&seperator_start, text, &seperator_end)?;
 
         let remaining =
             Self::new_from_text_remaining(single_template, text, match_start, match_end)?;
         let template_start_end_bytes = Self::get_template_end(&remaining)? + match_start.end();
 
         let template_text =
-            Self::extract_template_text(text, &match_start, template_start_end_bytes)?;
-        let template = Self::create_template_from_text(&template_text)?;
+            Self::extract_text_segment(text, match_start.end(), template_start_end_bytes - 2)?;
+        let template = Template::new_from_params(&template_text).ok()?;
 
         Self::build_page_element(
             text,
@@ -142,7 +99,6 @@ impl PageElement {
         Ok(Self {
             before: text.to_string(),
             template_start: String::new(),
-            _inside: String::new(),
             template_end: String::new(),
             after: String::new(),
             list: ListeriaList::new(template, page.page_params())?,
@@ -222,15 +178,16 @@ impl PageElement {
     /// had to be rewritten, the rewritten query. Only called after the list processed successfully, so a
     /// failed page is never rewritten.
     fn apply_qlever_migration(&mut self) {
-        let Some(migration) = self.list.migration().cloned() else {
+        let Some(migration) = self.list.migration() else {
             return;
         };
-        match Template::with_sparql_and_endpoint(
+        let new_template = Template::with_sparql_and_endpoint(
             &self.template_start,
             migration.template_query.as_deref(),
             "sparql_endpoint",
             &migration.endpoint_name,
-        ) {
+        );
+        match new_template {
             Some(template_start) => {
                 self.template_start = template_start;
                 self.migration_applied = true;
@@ -319,10 +276,12 @@ impl PageElement {
         let start_template = page
             .config()
             .get_local_template_title_start(page.wiki())
+            .map_err(|e| log::warn!("No start template for {}: {e}", page.wiki()))
             .ok()?;
         let end_template = page
             .config()
             .get_local_template_title_end(page.wiki())
+            .map_err(|e| log::warn!("No end template for {}: {e}", page.wiki()))
             .ok()?;
         let mut pattern_string_start = page.config().pattern_string_start().to_string();
         pattern_string_start.push_str(&start_template.replace(' ', "[ _]"));
@@ -336,27 +295,28 @@ impl PageElement {
             .dot_matches_new_line(true)
             .case_insensitive(true)
             .build()
+            .map_err(|e| log::warn!("Bad start template pattern: {e}"))
             .ok()?;
         let seperator_end: Regex = RegexBuilder::new(&pattern_string_end)
             .multi_line(true)
             .dot_matches_new_line(true)
             .case_insensitive(true)
             .build()
+            .map_err(|e| log::warn!("Bad end template pattern: {e}"))
             .ok()?;
         Some((seperator_start, seperator_end))
     }
 
-    #[allow(clippy::result_large_err)]
     fn matches_from_separators<'a>(
         seperator_start: &Regex,
         text: &'a str,
         seperator_end: &Regex,
-    ) -> Result<(regex::Match<'a>, regex::Match<'a>, bool), Option<PageElement>> {
-        let match_start = seperator_start.find(text).ok_or(None)?;
+    ) -> Option<(regex::Match<'a>, regex::Match<'a>, bool)> {
+        let match_start = seperator_start.find(text)?;
         let (match_end, single_template) = seperator_end
             .find_at(text, match_start.start())
             .map_or((match_start, true), |m| (m, false));
-        Ok((match_start, match_end, single_template))
+        Some((match_start, match_end, single_template))
     }
 
     fn new_from_text_remaining(
@@ -367,10 +327,9 @@ impl PageElement {
     ) -> Option<String> {
         if single_template {
             text.get(match_start.end()..).map(str::to_owned)
+        } else if match_end.start() < match_start.end() {
+            None
         } else {
-            if match_end.start() < match_start.end() {
-                return None;
-            }
             text.get(match_start.end()..match_end.start())
                 .map(str::to_owned)
         }
@@ -557,9 +516,8 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
-        assert!(result.is_ok());
-        let (match_start, match_end, single) = result.unwrap();
+        let (match_start, match_end, single) =
+            PageElement::matches_from_separators(&sep_start, text, &sep_end).unwrap();
         assert_eq!(match_start.start(), 7);
         assert_eq!(match_end.start(), 47);
         assert!(!single);
@@ -578,8 +536,7 @@ mod tests {
             .unwrap();
 
         let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().is_none());
+        assert!(result.is_none());
     }
 
     #[test]
@@ -594,9 +551,8 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
-        assert!(result.is_ok());
-        let (match_start, match_end, single) = result.unwrap();
+        let (match_start, match_end, single) =
+            PageElement::matches_from_separators(&sep_start, text, &sep_end).unwrap();
         assert_eq!(match_start.start(), match_end.start());
         assert!(single);
     }
@@ -613,9 +569,8 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
-        assert!(result.is_ok());
-        let (_, _, single) = result.unwrap();
+        let (_, _, single) =
+            PageElement::matches_from_separators(&sep_start, text, &sep_end).unwrap();
         assert!(!single);
     }
 
@@ -632,7 +587,7 @@ mod tests {
             .unwrap();
 
         let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
-        assert!(result.is_ok());
+        assert!(result.is_some());
     }
 
     #[test]
@@ -648,9 +603,8 @@ mod tests {
             .build()
             .unwrap();
 
-        let result = PageElement::matches_from_separators(&sep_start, text, &sep_end);
-        assert!(result.is_ok());
-        let (_, _, single) = result.unwrap();
+        let (_, _, single) =
+            PageElement::matches_from_separators(&sep_start, text, &sep_end).unwrap();
         assert!(
             single,
             "missing end template must produce single_template=true"

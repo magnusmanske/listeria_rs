@@ -23,7 +23,14 @@ impl super::ListProcessor {
         // runtime worker from serving timers and the telemetry push.
         for chunk in list.results_mut().chunks_mut(ITEMS_PER_YIELD) {
             for row in chunk.iter_mut() {
-                Self::process_items_to_local_links_row(&wiki, &language, &ecw, row);
+                for cell in row.cells_mut().iter_mut() {
+                    ResultCell::localize_item_links_in_parts(
+                        cell.parts_mut(),
+                        &ecw,
+                        &wiki,
+                        &language,
+                    );
+                }
             }
             tokio::task::yield_now().await;
         }
@@ -41,8 +48,7 @@ impl super::ListProcessor {
     }
 
     pub async fn process_redlinks(list: &mut ListeriaList) -> Result<()> {
-        if *list.get_links_type() != LinksType::RedOnly && *list.get_links_type() != LinksType::Red
-        {
+        if !matches!(*list.get_links_type(), LinksType::RedOnly | LinksType::Red) {
             return Ok(());
         }
 
@@ -63,17 +69,6 @@ impl super::ListProcessor {
             }
         }
         Ok(())
-    }
-
-    fn process_items_to_local_links_row(
-        wiki: &str,
-        language: &str,
-        ecw: &crate::entity_container_wrapper::EntityContainerWrapper,
-        row: &mut crate::result_row::ResultRow,
-    ) {
-        for cell in row.cells_mut().iter_mut() {
-            ResultCell::localize_item_links_in_parts(cell.parts_mut(), ecw, wiki, language);
-        }
     }
 
     fn collect_entity_ids_from_results(list: &ListeriaList) -> Vec<String> {
@@ -144,7 +139,7 @@ impl super::ListProcessor {
                     entity
                         .sitelinks()
                         .as_ref()
-                        .map_or_else(|| true, |sl| !sl.iter().any(|s| *s.site() == *wiki))
+                        .is_none_or(|sl| !sl.iter().any(|s| *s.site() == *wiki))
                 }));
             }
             tokio::task::yield_now().await;

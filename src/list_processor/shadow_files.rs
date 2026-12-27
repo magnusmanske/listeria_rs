@@ -19,11 +19,14 @@ const MAX_CONCURRENT_FILE_REQUESTS: usize = 4;
 
 impl super::ListProcessor {
     pub async fn process_remove_shadow_files(list: &mut ListeriaList) -> Result<()> {
-        if !Self::check_this_wiki_for_shadow_images(list) {
+        if !list
+            .page_params()
+            .config()
+            .check_for_shadow_images(list.wiki())
+        {
             return Ok(());
         }
         let files_to_check = Self::get_files_to_check(list);
-        list.shadow_files_mut().clear();
         let total = files_to_check.len();
         list.profile(&format!(
             "ListProcessor::process_remove_shadow_files checking {total} files"
@@ -44,12 +47,6 @@ impl super::ListProcessor {
             row.remove_excess_files();
         }
         Ok(())
-    }
-
-    fn check_this_wiki_for_shadow_images(list: &ListeriaList) -> bool {
-        list.page_params()
-            .config()
-            .check_for_shadow_images(list.wiki())
     }
 
     /// Checks `files` on the local wiki in bounded batches.
@@ -142,11 +139,7 @@ impl super::ListProcessor {
     }
 
     fn remove_shadow_files_from_rows(list: &mut ListeriaList, shadow_files: &HashSet<String>) {
-        for row_id in 0..list.results().len() {
-            let row = match list.results_mut().get_mut(row_id) {
-                Some(row) => row,
-                None => continue,
-            };
+        for row in list.results_mut().iter_mut() {
             row.remove_shadow_files(shadow_files);
         }
     }

@@ -12,16 +12,6 @@ use crate::{
     wiki_page_result::WikiPageResult,
 };
 
-/* TODO
-- Sort by P/P, P/Q/P DOES NOT WORK IN LISTERIA-PHP
-
-TESTS:
-- template resolution in SPARQL
-
-TEMPLATE PARAMETERS
-links IMPLEMENT fully?
-*/
-
 #[derive(Debug, Clone)]
 pub struct ListeriaPage {
     page_params: Arc<PageParams>,
@@ -106,7 +96,7 @@ impl ListeriaPage {
         // Record the SPARQL server as soon as the query outcome is known,
         // even if entity loading, rendering or another list fails afterwards.
         self.record_sparql_server().await;
-        let _ = result.map_err(|e| self.fail(&e))?;
+        result.map_err(|e| self.fail(&e))?;
         Ok(())
     }
 
@@ -143,8 +133,16 @@ impl ListeriaPage {
         let Some(pagestatus_id) = self.pagestatus_id else {
             return;
         };
-        let Ok(pool) = config.pool() else {
-            return;
+        let pool = match config.pool() {
+            Ok(pool) => pool,
+            Err(e) => {
+                log::warn!(
+                    "Could not record the SPARQL server for {}/{}: {e}",
+                    self.page_params.wiki(),
+                    self.page_params.page()
+                );
+                return;
+            }
         };
         let repository = SparqlServerRepository::new(pool.as_ref().clone());
         if let Err(e) = repository.record(pagestatus_id, &server, &note).await {
@@ -197,7 +195,13 @@ impl ListeriaPage {
         // edited the page or when no bot username is configured, so the caller
         // proceeds to update rather than waiting on an unrelated human edit.
         let timestamp = PageOperations::load_last_bot_revision_timestamp(self).await?;
-        let last_edit = chrono::DateTime::parse_from_rfc3339(&timestamp).ok()?;
+        let last_edit = match chrono::DateTime::parse_from_rfc3339(&timestamp) {
+            Ok(t) => t,
+            Err(e) => {
+                log::debug!("Could not parse last revision timestamp {timestamp}: {e}");
+                return None;
+            }
+        };
         let days = Utc::now()
             .signed_duration_since(last_edit)
             .num_days()

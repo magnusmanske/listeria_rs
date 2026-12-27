@@ -125,10 +125,10 @@ impl super::ListProcessor {
             ));
         }
         for (row_id, row) in list.results_mut().iter_mut().enumerate() {
-            let section_id = match section_names.get(row_id) {
-                Some(name) => name2id.get(name).copied().unwrap_or(misc_id),
-                None => misc_id,
-            };
+            let section_id = name2id
+                .get(&section_names[row_id])
+                .copied()
+                .unwrap_or(misc_id);
             row.set_section(section_id);
         }
         Ok(())
