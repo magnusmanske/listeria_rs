@@ -34,7 +34,7 @@ enum Commands {
     },
     Wikidata,
     SingleWiki {
-        #[arg(short, long, default_value = "false")]
+        #[arg(short, long)]
         once: bool,
     },
     /// The tool's website, for the multi-wiki bot (on `PORT`, default 8000)

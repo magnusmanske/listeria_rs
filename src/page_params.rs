@@ -61,38 +61,40 @@ pub struct PageParams {
 
 impl PageParams {
     pub async fn new(config: Arc<Configuration>, mw_api: ApiArc, page: String) -> Result<Self> {
-        let api = mw_api.clone();
         let wiki_name = if config.is_single_wiki() {
             "wiki".to_string()
         } else {
-            api.get_site_info_string("general", "wikiid")?.to_string()
+            mw_api
+                .get_site_info_string("general", "wikiid")?
+                .to_string()
         };
         // Use the page's own language, not the wiki's content language: on
         // multilingual wikis (Wikidata in particular) they differ, and labels
         // used to come out in the wrong language (issue #127). The template's
         // `language=` parameter still overrides this per list.
-        let content_language = api.get_site_info_string("general", "lang")?.to_string();
-        let language = Self::page_language(&api, &wiki_name, &page)
+        let content_language = mw_api.get_site_info_string("general", "lang")?.to_string();
+        let language = Self::page_language(&mw_api, &wiki_name, &page)
             .await
             .unwrap_or(content_language);
-        let ret = Self {
+        let local_file_namespace_prefix = mw_api
+            .get_local_namespace_name(6)
+            .unwrap_or("File")
+            .to_string();
+        let image_center_keyword = Self::fetch_image_center_keyword(&mw_api).await;
+        Ok(Self {
             wiki: wiki_name,
             page,
             language,
-            mw_api: mw_api.clone(),
+            mw_api,
             wb_api: config.get_default_wbapi()?.clone(),
             simulate: false,
             simulated_text: None,
             simulated_sparql_results: None,
             simulated_autodesc: None,
-            config: config.clone(),
-            local_file_namespace_prefix: api
-                .get_local_namespace_name(6)
-                .unwrap_or("File")
-                .to_string(),
-            image_center_keyword: Self::fetch_image_center_keyword(&api).await,
-        };
-        Ok(ret)
+            config,
+            local_file_namespace_prefix,
+            image_center_keyword,
+        })
     }
 
     /// The language of `page`, from the `pagelanguage` field of
@@ -108,19 +110,19 @@ impl PageParams {
                 .into_iter()
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect();
-        let language = api
-            .get_query_api_json(&params)
-            .await
-            .ok()
-            .and_then(|result| {
-                result["query"]["pages"]
-                    .as_object()?
-                    .values()
-                    .next()?
-                    .get("pagelanguage")?
-                    .as_str()
-                    .map(str::to_string)
-            });
+        let result = match api.get_query_api_json(&params).await {
+            Ok(result) => result,
+            Err(e) => {
+                log::debug!("Could not look up language for {page} on {wiki}: {e}");
+                return None;
+            }
+        };
+        let language = result["query"]["pages"]
+            .as_object()
+            .and_then(|pages| pages.values().next())
+            .and_then(|page_info| page_info.get("pagelanguage"))
+            .and_then(|lang| lang.as_str())
+            .map(str::to_string);
         cache_insert(
             &PAGE_LANGUAGE_CACHE,
             key,
@@ -156,12 +158,14 @@ impl PageParams {
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
-        let keyword = api
-            .get_query_api_json(&params)
-            .await
-            .ok()
-            .as_ref()
-            .and_then(Self::parse_image_center_keyword);
+        let response = match api.get_query_api_json(&params).await {
+            Ok(response) => response,
+            Err(e) => {
+                log::debug!("Could not look up img_center for {}: {e}", api.api_url());
+                return DEFAULT_IMAGE_CENTER_KEYWORD.to_string();
+            }
+        };
+        let keyword = Self::parse_image_center_keyword(&response);
         // A transient lookup failure is not cached, so the next page retries
         // instead of being stuck with the English keyword for the whole run.
         let Some(keyword) = keyword else {

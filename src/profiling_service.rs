@@ -45,7 +45,9 @@ impl ProfilingService {
         let timestamp = now.format("%Y%m%d%H%M%S").to_string();
         let time_diff = diff.num_milliseconds();
 
-        let _ = self.log2db(time_diff, &timestamp, msg).await;
+        if let Err(e) = self.log2db(time_diff, &timestamp, msg).await {
+            log::debug!("Could not write profiling row: {e}");
+        }
 
         let section = format!("{}:{}", self.wiki, self.page);
         log::debug!("{timestamp} {section}: {msg} [{time_diff}ms]");

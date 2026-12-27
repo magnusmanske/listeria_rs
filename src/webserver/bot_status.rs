@@ -112,8 +112,7 @@ impl WikiSummary {
         let Some(server) = &self.server else {
             return OTHER_GROUP;
         };
-        let host = server.rsplit("//").next().unwrap_or(server);
-        let host = host.trim_end_matches('/');
+        let host = server_host(server).trim_end_matches('/');
         if host == "commons.wikimedia.org" {
             return "commons";
         }
@@ -134,13 +133,14 @@ impl WikiSummary {
 
     fn site_link(&self) -> String {
         match &self.server {
-            Some(server) => {
-                let host = server.rsplit("//").next().unwrap_or(server);
-                html::link(server, host)
-            }
+            Some(server) => html::link(server, server_host(server)),
             None => String::new(),
         }
     }
+}
+
+fn server_host(server: &str) -> &str {
+    server.rsplit("//").next().unwrap_or(server)
 }
 
 async fn wiki_summaries(state: &WebState) -> anyhow::Result<Vec<WikiSummary>> {

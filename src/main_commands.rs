@@ -164,16 +164,15 @@ impl MainCommands {
         let mut page = ListeriaPage::new(self.config.clone(), mw_api, page_title.into()).await?;
         page.run().await.map_err(|e| anyhow!("{e:?}"))?;
 
-        Ok(
-            match page
-                .update_source_page()
-                .await
-                .map_err(|e| anyhow!("{e:?}"))?
-            {
-                true => format!("{page_title} edited"),
-                false => format!("{page_title} not edited"),
-            },
-        )
+        let edited = page
+            .update_source_page()
+            .await
+            .map_err(|e| anyhow!("{e:?}"))?;
+        Ok(if edited {
+            format!("{page_title} edited")
+        } else {
+            format!("{page_title} not edited")
+        })
     }
 
     /// Updates the wiki list in the database and processes all queued pages.
@@ -191,12 +190,11 @@ impl MainCommands {
     pub async fn load_test_entities(&mut self) -> Result<()> {
         let mut items = crate::coop::run_blocking(|| -> Result<Vec<String>> {
             let content = read_to_string("test_data/entities.tab")?;
-            Ok(content.lines().map(|l| l.to_string()).collect())
+            Ok(content.lines().map(str::to_string).collect())
         })
         .await??;
         // These two can be missing for some reason?
-        items.push("Q3".to_string());
-        items.push("Q4".to_string());
+        items.extend(["Q3".to_string(), "Q4".to_string()]);
 
         self.config = Arc::new(
             (*self.config)
@@ -242,14 +240,22 @@ impl MainCommands {
     }
 
     pub async fn run_wikidata_bot(&self) -> Result<()> {
-        let config = Arc::new((*self.config).clone());
+        let config = Arc::clone(&self.config);
         let bot = ListeriaBotWikidata::new_from_config(config).await?;
         let max_threads = bot.config().max_threads();
         log::info!("Starting {max_threads} bots");
-        let _ = bot.reset_running().await;
-        let _ = bot.clear_deleted().await;
-        let _ = bot.clear_deferred().await;
-        let _ = bot.clear_log_table().await;
+        if let Err(e) = bot.reset_running().await {
+            log::warn!("Could not reset running pages: {e}");
+        }
+        if let Err(e) = bot.clear_deleted().await {
+            log::warn!("Could not clear deleted pages: {e}");
+        }
+        if let Err(e) = bot.clear_deferred().await {
+            log::warn!("Could not clear deferred pages: {e}");
+        }
+        if let Err(e) = bot.clear_log_table().await {
+            log::warn!("Could not clear the log table: {e}");
+        }
 
         let main = self.clone();
         tokio::spawn(run_periodically(
@@ -323,7 +329,9 @@ impl MainCommands {
                             }
                         }
                     }
-                    let _ = bot.set_runtime(pagestatus_id, runtime.as_secs()).await;
+                    if let Err(e) = bot.set_runtime(pagestatus_id, runtime.as_secs()).await {
+                        log::warn!("Could not store runtime for page {pagestatus_id}: {e}");
+                    }
                     bot.release_running(pagestatus_id).await;
                     drop(running);
                     drop(permit);
@@ -355,8 +363,7 @@ impl MainCommands {
                 }
             });
         }
-        let config = Arc::new((*self.config).clone());
-        let bot = Arc::new(ListeriaBotSingle::new_from_config(config).await?);
+        let bot = Arc::new(ListeriaBotSingle::new_from_config(Arc::clone(&self.config)).await?);
         let seppuku = watchdog(bot.config().page_timeout());
         loop {
             let page = match bot.prepare_next_single_page().await {

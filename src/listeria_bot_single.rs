@@ -24,7 +24,6 @@ pub struct ListeriaBotSingle {
     config: Arc<Configuration>,
     paging: Arc<Mutex<Paging>>,
     the_bot: OnceCell<Arc<ListeriaBotWiki>>,
-    running: usize,
 }
 
 impl ListeriaBot for ListeriaBotSingle {
@@ -33,7 +32,6 @@ impl ListeriaBot for ListeriaBotSingle {
             config,
             paging: Arc::new(Mutex::new(Paging::default())),
             the_bot: OnceCell::new(),
-            running: 0,
         })
     }
     fn config(&self) -> &Configuration {
@@ -56,14 +54,11 @@ impl ListeriaBot for ListeriaBotSingle {
         Ok(())
     }
     async fn run_single_bot(&self, page: PageToProcess) -> Result<WikiPageResult> {
-        let bot = match self.create_bot_for_wiki(page.wiki()).await {
-            Some(bot) => bot.clone(),
-            None => {
-                return Err(anyhow!(
-                    "ListeriaBot::run_single_bot: No such wiki '{}'",
-                    page.wiki()
-                ));
-            }
+        let Some(bot) = self.create_bot_for_wiki(page.wiki()).await else {
+            return Err(anyhow!(
+                "ListeriaBot::run_single_bot: No such wiki '{}'",
+                page.wiki()
+            ));
         };
         if !self.config().quiet() {
             log::info!("Running bot on {}", page.title());
@@ -80,7 +75,7 @@ impl ListeriaBot for ListeriaBotSingle {
 
     /// Returns how many pages are running
     async fn get_running_count(&self) -> usize {
-        self.running
+        0
     }
 
     /// Returns a page to be processed.
@@ -118,10 +113,6 @@ impl ListeriaBotSingle {
         Some(Arc::clone(bot))
     }
 
-    fn get_start_template(&self) -> Result<String> {
-        self.config.get_local_template_title_start("wiki")
-    }
-
     async fn load_more_pages(&self, paging: &mut Paging) -> Result<()> {
         let api = self.config.get_default_wbapi()?;
         let mut params: HashMap<String, String> = [
@@ -131,7 +122,10 @@ impl ListeriaBotSingle {
             ("tilimit", "500"),
             (
                 "titles",
-                &format!("Template:{}", self.get_start_template()?),
+                &format!(
+                    "Template:{}",
+                    self.config.get_local_template_title_start("wiki")?
+                ),
             ),
         ]
         .iter()

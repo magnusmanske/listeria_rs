@@ -165,9 +165,8 @@ pub async fn build_router(config: Arc<Configuration>) -> Result<Router> {
 }
 
 fn port_from_env() -> u16 {
-    std::env::var("PORT")
-        .ok()
-        .and_then(|port| port.trim().parse().ok())
+    crate::sandbox::Environment::from_process()
+        .port
         .unwrap_or(DEFAULT_PORT)
 }
 

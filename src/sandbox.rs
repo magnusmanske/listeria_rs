@@ -55,6 +55,10 @@ fn url_port(url: &str) -> Option<u16> {
     reqwest::Url::parse(url).ok()?.port_or_known_default()
 }
 
+fn json_port(value: &Value) -> Option<u16> {
+    value.as_u64().and_then(|port| u16::try_from(port).ok())
+}
+
 fn push_url_port(ports: &mut BTreeSet<u16>, url: &Value) {
     if let Some(url) = url.as_str()
         && let Some(port) = url_port(url)
@@ -81,10 +85,7 @@ pub fn policy(json: &Value, command: Command, env: &Environment) -> Policy {
     }
 
     policy.connect_tcp.extend([443, 80, 53, 3306]);
-    if let Some(port) = json["mysql"]["port"]
-        .as_u64()
-        .and_then(|port| u16::try_from(port).ok())
-    {
+    if let Some(port) = json_port(&json["mysql"]["port"]) {
         policy.connect_tcp.insert(port);
     }
     for key in ["wikidata_url", "commons_url", "query_endpoint"] {
@@ -103,7 +104,7 @@ pub fn policy(json: &Value, command: Command, env: &Environment) -> Policy {
     }
     if let Some(extra) = json["sandbox"]["extra_connect_ports"].as_array() {
         for port in extra {
-            if let Some(port) = port.as_u64().and_then(|port| u16::try_from(port).ok()) {
+            if let Some(port) = json_port(port) {
                 policy.connect_tcp.insert(port);
             }
         }
@@ -114,10 +115,8 @@ pub fn policy(json: &Value, command: Command, env: &Environment) -> Policy {
             policy.bind_tcp.insert(env.port.unwrap_or(8000));
         }
         Command::SingleWiki => {
-            if let Some(port) = json["status_server_port"]
-                .as_u64()
-                .or_else(|| json["status_port"].as_u64())
-                .and_then(|port| u16::try_from(port).ok())
+            if let Some(port) =
+                json_port(&json["status_server_port"]).or_else(|| json_port(&json["status_port"]))
             {
                 policy.bind_tcp.insert(port);
             }

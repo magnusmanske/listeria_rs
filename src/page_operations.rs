@@ -70,6 +70,14 @@ fn is_maxlag(error: &MediaWikiError) -> bool {
     error.to_string().contains("[MAXLAG]")
 }
 
+fn mw_circuit_open(wiki: &str) -> anyhow::Error {
+    ListeriaError::CircuitOpen {
+        kind: "MW API",
+        target: wiki.to_string(),
+    }
+    .into()
+}
+
 /// MediaWiki's default `$wgMaxArticleSize` (2048 KiB). Edits above this are
 /// rejected by the API with an opaque error, and historically the page could
 /// end up truncated mid-wikitext, destroying content after
@@ -88,18 +96,14 @@ impl PageOperations {
     ) -> Result<Vec<PageElement>, Box<WikiPageResult>> {
         let mut text = Self::load_page_as(page, "wikitext").await?;
         let mut ret = Vec::new();
-        let mut again: bool = true;
-        while again {
-            let mut element = match PageElement::new_from_text(&text, page) {
-                Some(pe) => pe,
-                None => {
-                    again = false;
-                    PageElement::new_just_text(&text, page).map_err(|e| Self::fail(page, &e))?
-                }
+        loop {
+            let Some(mut element) = PageElement::new_from_text(&text, page) else {
+                let element =
+                    PageElement::new_just_text(&text, page).map_err(|e| Self::fail(page, &e))?;
+                ret.push(element);
+                break;
             };
-            if again {
-                text = element.get_and_clean_after();
-            }
+            text = element.get_and_clean_after();
             ret.push(element);
         }
         Ok(ret)
@@ -136,13 +140,7 @@ impl PageOperations {
         let breaker = page.page_params().config().mw_api_circuit_breaker(&wiki);
         let result = with_breaker(
             &breaker,
-            || {
-                ListeriaError::CircuitOpen {
-                    kind: "MW API",
-                    target: wiki.clone(),
-                }
-                .into()
-            },
+            || mw_circuit_open(&wiki),
             || async {
                 mw_api_retry_policy()
                     .run_if(
@@ -162,32 +160,23 @@ impl PageOperations {
         .await
         .map_err(|e| Self::fail(page, &e))?;
         if let Some(error) = result["error"]["code"].as_str() {
-            match error {
-                "missingtitle" => {
-                    return Err(Box::new(WikiPageResult::new(
-                        page.page_params().wiki(),
-                        page.page_params().page(),
-                        PageStatus::Deleted,
-                        "Wiki says this page is missing".to_string(),
-                    )));
-                }
-                "invalid" => {
-                    return Err(Box::new(WikiPageResult::new(
-                        page.page_params().wiki(),
-                        page.page_params().page(),
-                        PageStatus::Invalid,
-                        "Wiki says this page has an invalid title".to_string(),
-                    )));
-                }
-                other => {
-                    return Err(Box::new(WikiPageResult::new(
-                        page.page_params().wiki(),
-                        page.page_params().page(),
-                        PageStatus::Fail,
-                        other.to_string(),
-                    )));
-                }
-            }
+            let (status, message) = match error {
+                "missingtitle" => (
+                    PageStatus::Deleted,
+                    "Wiki says this page is missing".to_string(),
+                ),
+                "invalid" => (
+                    PageStatus::Invalid,
+                    "Wiki says this page has an invalid title".to_string(),
+                ),
+                other => (PageStatus::Fail, other.to_string()),
+            };
+            return Err(Box::new(WikiPageResult::new(
+                page.page_params().wiki(),
+                page.page_params().page(),
+                status,
+                message,
+            )));
         };
         match result["parse"][mode]["*"].as_str() {
             Some(ret) => Ok(ret.to_string()),
@@ -229,13 +218,7 @@ impl PageOperations {
         // count against the same wiki budget that the edit POST uses.
         let token = with_breaker(
             &breaker,
-            || {
-                ListeriaError::CircuitOpen {
-                    kind: "MW API",
-                    target: wiki.clone(),
-                }
-                .into()
-            },
+            || mw_circuit_open(&wiki),
             || async { Self::get_edit_token_with_retries(&mut api).await },
         )
         .await?;
@@ -265,13 +248,7 @@ impl PageOperations {
         // repeat becomes an edit conflict rather than a duplicate edit.
         let j = with_breaker(
             &breaker,
-            || {
-                ListeriaError::CircuitOpen {
-                    kind: "MW API",
-                    target: wiki.clone(),
-                }
-                .into()
-            },
+            || mw_circuit_open(&wiki),
             || async {
                 mw_api_retry_policy()
                     .run_if(
@@ -318,11 +295,11 @@ impl PageOperations {
     /// detect any concurrent edit, not just the bot's own.
     pub async fn load_last_bot_revision_timestamp(page: &ListeriaPage) -> Option<String> {
         let page_params = page.page_params();
-        let username = page_params.config().bot_username().to_string();
+        let username = page_params.config().bot_username();
         if username.is_empty() {
             return None;
         }
-        Self::load_revision_timestamp_filtered(page, Some(&username)).await
+        Self::load_revision_timestamp_filtered(page, Some(username)).await
     }
 
     async fn load_revision_timestamp_filtered(
@@ -345,12 +322,21 @@ impl PageOperations {
         if let Some(user) = rvuser {
             params.insert("rvuser".to_string(), user.to_string());
         }
-        let result = page
+        let result = match page
             .page_params()
             .mw_api()
             .get_query_api_json(&params)
             .await
-            .ok()?;
+        {
+            Ok(result) => result,
+            Err(e) => {
+                log::warn!(
+                    "Could not load revision timestamp for {}: {e}",
+                    page.page_params().page()
+                );
+                return None;
+            }
+        };
         let ts =
             result["query"]["pages"].as_object()?.values().next()?["revisions"][0]["timestamp"]
                 .as_str()?
@@ -407,15 +393,9 @@ impl PageOperations {
 
         let wiki = page.page_params().wiki().to_string();
         let breaker = page.page_params().config().mw_api_circuit_breaker(&wiki);
-        let _ = with_breaker(
+        with_breaker(
             &breaker,
-            || {
-                ListeriaError::CircuitOpen {
-                    kind: "MW API",
-                    target: wiki.clone(),
-                }
-                .into()
-            },
+            || mw_circuit_open(&wiki),
             || async {
                 mw_api_retry_policy()
                     .run_if(

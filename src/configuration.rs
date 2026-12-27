@@ -510,7 +510,7 @@ impl Configuration {
         ret.new_from_json_locations(&j);
         ret.new_from_json_wikibase_apis(&j).await?;
         ret.new_from_json_namespace_blocks(&j)?;
-        ret.new_from_json_start_end_tempate_mappings(&j).await?;
+        ret.new_from_json_start_end_template_mappings(&j).await?;
         if j["mysql"].as_object().is_some() {
             ret.pool = Some(Arc::new(DatabasePool::new(&ret)?));
         }
@@ -905,11 +905,7 @@ impl Configuration {
             .get(wiki)
             .ok_or_else(|| anyhow!("Cannot find local {template_type} template"))?;
 
-        template
-            .split(':')
-            .next_back()
-            .map(|s| s.to_string())
-            .ok_or_else(|| anyhow!("Invalid template format"))
+        Ok(template.rsplit(':').next().unwrap_or(template).to_string())
     }
 
     pub fn get_local_template_title_start(&self, wiki: &str) -> Result<String> {
@@ -950,7 +946,7 @@ impl Configuration {
     pub fn can_edit_namespace(&self, wiki: &str, nsid: i64) -> bool {
         self.namespace_blocks
             .get(wiki)
-            .map_or_else(|| true, |nsg| nsg.can_edit_namespace(nsid))
+            .is_none_or(|nsg| nsg.can_edit_namespace(nsid))
     }
 
     pub fn get_location_template(&self, wiki: &str) -> String {
@@ -1086,7 +1082,7 @@ impl Configuration {
         self.wiki_page_pattern.clone()
     }
 
-    async fn new_from_json_start_end_tempate_mappings(&mut self, j: &Value) -> Result<()> {
+    async fn new_from_json_start_end_template_mappings(&mut self, j: &Value) -> Result<()> {
         if let (Some(template_start), Some(template_end)) =
             (j["template_start"].as_str(), j["template_end"].as_str())
         {
@@ -1270,39 +1266,39 @@ impl Configuration {
     }
 
     fn new_from_json_locations(&mut self, j: &Value) {
-        // Location regions — skip any non-string entries with a warning rather
-        // than panicking at startup. Other config-array fields use the same
-        // lenient pattern (audit F5.3).
-        if let Some(lr) = j["location_regions"].as_array() {
-            self.location_regions = lr
-                .iter()
-                .filter_map(|s| match s.as_str() {
-                    Some(s) => Some(s.to_string()),
+        // Skip non-string entries with a warning rather than panicking at startup.
+        if let Some(regions) = Self::string_list(j, "location_regions") {
+            self.location_regions = regions;
+        }
+        self.location_templates = Self::string_map(j, "location_templates");
+        // Per-wiki edit summaries (codeberg #50).
+        self.edit_summaries = Self::string_map(j, "edit_summaries");
+    }
+
+    fn string_list(j: &Value, key: &str) -> Option<Vec<String>> {
+        let list = j[key].as_array()?;
+        Some(
+            list.iter()
+                .filter_map(|value| match value.as_str() {
+                    Some(value) => Some(value.to_string()),
                     None => {
-                        log::warn!("Ignoring non-string entry in location_regions config: {s}");
+                        log::warn!("Ignoring non-string entry in {key} config: {value}");
                         None
                     }
                 })
-                .collect();
-        }
+                .collect(),
+        )
+    }
 
-        // Location template patterns
-        if let Some(o) = j["location_templates"].as_object() {
-            for (k, v) in o.iter() {
-                if let (k, Some(v)) = (k.as_str(), v.as_str()) {
-                    self.location_templates.insert(k.to_string(), v.to_string());
-                }
-            }
-        }
-
-        // Per-wiki edit summaries (codeberg #50).
-        if let Some(o) = j["edit_summaries"].as_object() {
-            for (k, v) in o.iter() {
-                if let (k, Some(v)) = (k.as_str(), v.as_str()) {
-                    self.edit_summaries.insert(k.to_string(), v.to_string());
-                }
-            }
-        }
+    fn string_map(j: &Value, key: &str) -> HashMap<String, String> {
+        j[key]
+            .as_object()
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Reads the optional `telemetry` block. A malformed one only disables
@@ -1397,21 +1393,12 @@ impl Configuration {
             .unwrap_or_default()
             .to_string();
         self.sparql_prefix = j["sparql_prefix"].as_str().map(|s| s.to_string());
-        if let Some(obj) = j["feature_flags"].as_object() {
-            self.feature_flags = FeatureFlags::from_json(&Value::Object(obj.clone()));
+        if j["feature_flags"].is_object() {
+            self.feature_flags = FeatureFlags::from_json(&j["feature_flags"]);
         }
         self.telemetry = Self::parse_telemetry(&j["telemetry"]);
-        if let Some(sic) = j["shadow_images_check"].as_array() {
-            self.shadow_images_check = sic
-                .iter()
-                .filter_map(|s| match s.as_str() {
-                    Some(s) => Some(s.to_string()),
-                    None => {
-                        log::warn!("Ignoring non-string entry in shadow_images_check config: {s}");
-                        None
-                    }
-                })
-                .collect();
+        if let Some(checks) = Self::string_list(j, "shadow_images_check") {
+            self.shadow_images_check = checks;
         }
     }
 }

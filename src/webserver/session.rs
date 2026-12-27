@@ -39,21 +39,13 @@ impl SessionKey {
 
     /// The logged-in user of a request.
     pub(super) fn user(&self, headers: &HeaderMap) -> Option<String> {
-        self.verify(cookie(headers, USER_COOKIE)?, unix_time())
+        self.0.verify(cookie(headers, USER_COOKIE)?, unix_time())
     }
 
     /// The `Set-Cookie` value that logs `username` in.
     pub(super) fn login_cookie(&self, username: &str) -> String {
         let expires = unix_time() + LOGIN_LIFETIME.as_secs();
-        set_cookie(USER_COOKIE, &self.sign(username, expires), LOGIN_LIFETIME)
-    }
-
-    fn sign(&self, username: &str, expires: u64) -> String {
-        self.0.sign(username, expires)
-    }
-
-    fn verify(&self, value: &str, now: u64) -> Option<String> {
-        self.0.verify(value, now)
+        set_cookie(USER_COOKIE, &self.0.sign(username, expires), LOGIN_LIFETIME)
     }
 }
 
@@ -79,31 +71,34 @@ mod tests {
 
     #[test]
     fn test_sign_and_verify() {
-        let value = key().sign("Magnus Manske", 2000);
-        assert_eq!(key().verify(&value, 1000).as_deref(), Some("Magnus Manske"));
+        let value = key().0.sign("Magnus Manske", 2000);
+        assert_eq!(
+            key().0.verify(&value, 1000).as_deref(),
+            Some("Magnus Manske")
+        );
     }
 
     #[test]
     fn test_expired() {
-        let value = key().sign("Magnus Manske", 2000);
-        assert_eq!(key().verify(&value, 2000), None);
+        let value = key().0.sign("Magnus Manske", 2000);
+        assert_eq!(key().0.verify(&value, 2000), None);
     }
 
     #[test]
     fn test_tampered_or_foreign() {
-        let value = key().sign("Magnus Manske", 2000);
+        let value = key().0.sign("Magnus Manske", 2000);
         let forged = value.replacen(
             &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("Magnus Manske"),
             &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode("Someone Else"),
             1,
         );
-        assert_eq!(key().verify(&forged, 1000), None);
+        assert_eq!(key().0.verify(&forged, 1000), None);
         let later = value.replacen("2000", "9999", 1);
+        assert_eq!(key().0.verify(&later, 1000), None);
         assert_eq!(
-            SessionKey::derive("other secret").verify(&value, 1000),
+            SessionKey::derive("other secret").0.verify(&value, 1000),
             None
         );
-        let _ = later;
     }
 
     #[test]

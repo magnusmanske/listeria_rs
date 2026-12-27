@@ -29,7 +29,7 @@ impl ListeriaBotWikidata {
         let pool = self.config.pool()?;
         pool.with_timeout("clear_log_table", || async {
             let sql = "TRUNCATE `list_log`";
-            pool.get_conn().await?.exec_iter(sql, ()).await?;
+            pool.get_conn().await?.exec_drop(sql, ()).await?;
             Ok(())
         })
         .await
@@ -61,7 +61,7 @@ impl ListeriaBot for ListeriaBotWikidata {
         }
 
         Ok(Self {
-            config: config.clone(),
+            config,
             wiki_apis: Arc::new(wiki_apis),
             bot_per_wiki: DashMap::new(),
             running: DashSet::new(),
@@ -104,26 +104,25 @@ impl ListeriaBot for ListeriaBotWikidata {
         // we want the dispatcher to leave them alone.
         const IGNORE_STATUS: &str = "'RUNNING','DELETED','TRANSLATION','DEFERRED'";
 
-        if let Some(page) = self
+        let page = match self
             .pagestatus
             .find_priority_page(&ids, IGNORE_STATUS)
             .await?
         {
-            info!(target: "lock", "Found a priority page: {:?}", page);
-            self.pagestatus
-                .update_page_status(page.title(), page.wiki(), PageStatus::Running, "PREPARING")
-                .await?;
-            self.running.insert(page.id());
-            return Ok(page);
-        }
-
-        let page = self
-            .pagestatus
-            .find_oldest_page(&ids, IGNORE_STATUS)
-            .await?
-            .ok_or_else(|| anyhow!("prepare_next_single_page: no page available"))?;
-
-        info!(target: "lock", "Found a page: {:?}", page);
+            Some(page) => {
+                info!(target: "lock", "Found a priority page: {:?}", page);
+                page
+            }
+            None => {
+                let page = self
+                    .pagestatus
+                    .find_oldest_page(&ids, IGNORE_STATUS)
+                    .await?
+                    .ok_or_else(|| anyhow!("prepare_next_single_page: no page available"))?;
+                info!(target: "lock", "Found a page: {:?}", page);
+                page
+            }
+        };
         self.pagestatus
             .update_page_status(page.title(), page.wiki(), PageStatus::Running, "PREPARING")
             .await?;
