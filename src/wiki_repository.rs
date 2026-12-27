@@ -15,7 +15,6 @@ use crate::wiki::Wiki;
 use anyhow::Result;
 use std::collections::HashMap;
 use thiserror::Error;
-use wikimisc::mysql_async::{from_row, prelude::*};
 
 /// A wiki that has no row in the bot's `wikis` table: the wiki itself may be
 /// perfectly valid (SiteMatrix resolves it), but nothing on it is enrolled, so
@@ -54,31 +53,24 @@ impl WikiRepository {
     /// Returns every wiki currently registered in the bot's `wikis` table,
     /// keyed by name.
     pub async fn get_all_wikis(&self) -> Result<HashMap<String, Wiki>> {
-        self.pool
-            .with_timeout("get_all_wikis", || async {
-                let rows = self
-                    .pool
-                    .get_conn()
-                    .await?
-                    .exec_iter(
-                        "SELECT `id`,`name`,`status`,`timestamp`,`use_invoke`,`use_cite_web` FROM `wikis`",
-                        (),
-                    )
-                    .await?
-                    .map_and_drop(from_row::<(usize, String, String, String, bool, bool)>)
-                    .await?;
-                Ok(rows
-                    .into_iter()
-                    .filter_map(|row| match Wiki::from_row(row) {
-                        Ok(wiki) => Some((wiki.name().to_string(), wiki)),
-                        Err(e) => {
-                            log::warn!("Skipping wiki row: {e}");
-                            None
-                        }
-                    })
-                    .collect())
+        let rows: Vec<(usize, String, String, String, bool, bool)> = self
+            .pool
+            .rows(
+                "get_all_wikis",
+                "SELECT `id`,`name`,`status`,`timestamp`,`use_invoke`,`use_cite_web` FROM `wikis`",
+                (),
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| match Wiki::from_row(row) {
+                Ok(wiki) => Some((wiki.name().to_string(), wiki)),
+                Err(e) => {
+                    log::warn!("Skipping wiki row: {e}");
+                    None
+                }
             })
-            .await
+            .collect())
     }
 
     /// Inserts wikis that are not already in the `wikis` table.
@@ -90,18 +82,10 @@ impl WikiRepository {
         if new_wikis.is_empty() {
             return Ok(());
         }
+        let placeholders = vec!["(?,'ACTIVE')"; new_wikis.len()].join(",");
+        let sql = format!("INSERT IGNORE INTO `wikis` (`name`,`status`) VALUES {placeholders}");
         self.pool
-            .with_timeout("add_wikis", || async {
-                let placeholders = vec!["(?,'ACTIVE')"; new_wikis.len()].join(",");
-                let sql =
-                    format!("INSERT IGNORE INTO `wikis` (`name`,`status`) VALUES {placeholders}");
-                self.pool
-                    .get_conn()
-                    .await?
-                    .exec_drop(sql, new_wikis.to_vec())
-                    .await?;
-                Ok(())
-            })
+            .execute("add_wikis", &sql, new_wikis.to_vec())
             .await
     }
 
@@ -111,37 +95,23 @@ impl WikiRepository {
     /// that face users can tell apart from a database error.
     pub async fn get_wiki_id(&self, wiki: &str) -> Result<u64> {
         self.pool
-            .with_timeout("get_wiki_id", || async {
-                self.pool
-                    .get_conn()
-                    .await?
-                    .exec_iter("SELECT `id` FROM `wikis` WHERE `name`=?", (wiki,))
-                    .await?
-                    .map_and_drop(from_row::<u64>)
-                    .await?
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| anyhow::Error::new(WikiNotRegistered::new(wiki)))
-            })
-            .await
+            .rows(
+                "get_wiki_id",
+                "SELECT `id` FROM `wikis` WHERE `name`=?",
+                (wiki,),
+            )
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| anyhow::Error::new(WikiNotRegistered::new(wiki)))
     }
 
     /// Returns the full list of page titles currently enrolled in the queue
     /// for the given wiki.
     pub async fn get_pages_for_wiki(&self, wiki: &str) -> Result<Vec<String>> {
-        self.pool
-            .with_timeout("get_pages_for_wiki", || async {
-                let sql = "SELECT `page` FROM pagestatus,wikis WHERE wikis.id=pagestatus.wiki AND wikis.name=?";
-                Ok(self
-                    .pool
-                    .get_conn()
-                    .await?
-                    .exec_iter(sql, (wiki,))
-                    .await?
-                    .map_and_drop(from_row::<String>)
-                    .await?)
-            })
-            .await
+        let sql =
+            "SELECT `page` FROM pagestatus,wikis WHERE wikis.id=pagestatus.wiki AND wikis.name=?";
+        self.pool.rows("get_pages_for_wiki", sql, (wiki,)).await
     }
 
     /// Inserts new page rows into `pagestatus` in chunks of 10 000 to keep
@@ -153,21 +123,13 @@ impl WikiRepository {
         // Each chunk gets its own timeout — a slow chunk shouldn't punish the
         // next chunk's budget, and a wedged chunk fails this call cleanly.
         for chunk in new_pages.chunks(10000) {
-            let chunk: Vec<String> = chunk.to_vec();
+            let element = format!("({wiki_id},?,'WAITING','','')");
+            let placeholders = vec![element.as_str(); chunk.len()].join(",");
+            let sql = format!(
+                "INSERT IGNORE INTO `pagestatus` (`wiki`,`page`,`status`,`query_sparql`,`message`) VALUES {placeholders}"
+            );
             self.pool
-                .with_timeout("add_pages_for_wiki_chunk", || async {
-                    let element = format!("({wiki_id},?,'WAITING','','')");
-                    let placeholders = vec![element.as_str(); chunk.len()].join(",");
-                    let sql = format!(
-                        "INSERT IGNORE INTO `pagestatus` (`wiki`,`page`,`status`,`query_sparql`,`message`) VALUES {placeholders}"
-                    );
-                    self.pool
-                        .get_conn()
-                        .await?
-                        .exec_drop(sql, chunk)
-                        .await?;
-                    Ok(())
-                })
+                .execute("add_pages_for_wiki_chunk", &sql, chunk.to_vec())
                 .await?;
         }
         Ok(())

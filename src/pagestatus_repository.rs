@@ -9,7 +9,7 @@ use crate::page_to_process::PageToProcess;
 use crate::wiki_page_result::PageStatus;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use wikimisc::mysql_async::{params, prelude::*};
+use wikimisc::mysql_async::params;
 
 #[derive(Debug, Clone)]
 pub struct PageStatusRepository {
@@ -37,37 +37,30 @@ impl PageStatusRepository {
     /// for hours from one that crashed almost immediately — without this,
     /// every reset-time FAIL looked identical in the log (audit F5.4).
     pub async fn reset_running(&self) -> Result<()> {
+        let timestamp = Self::timestamp_now();
+        // `timestamp` here is the original RUNNING-since value preserved
+        // inside the message via SQL CONCAT, while the row's `timestamp`
+        // column is bumped to NOW (consistent with every other status
+        // transition). Using the existing column avoids a schema change.
+        let sql = "UPDATE pagestatus \
+            SET status='FAIL', priority=0, \
+            message=CONCAT('Bot restarted while page was processing (running since ', \
+                           `timestamp`, ')'), \
+            timestamp=:timestamp \
+            WHERE status='RUNNING'";
         self.pool
-            .with_timeout("reset_running", || async {
-                let timestamp = Self::timestamp_now();
-                // `timestamp` here is the original RUNNING-since value preserved
-                // inside the message via SQL CONCAT, while the row's `timestamp`
-                // column is bumped to NOW (consistent with every other status
-                // transition). Using the existing column avoids a schema change.
-                let sql = "UPDATE pagestatus \
-                    SET status='FAIL', priority=0, \
-                    message=CONCAT('Bot restarted while page was processing (running since ', \
-                                   `timestamp`, ')'), \
-                    timestamp=:timestamp \
-                    WHERE status='RUNNING'";
-                self.pool
-                    .get_conn()
-                    .await?
-                    .exec_drop(sql, params! { timestamp })
-                    .await?;
-                Ok(())
-            })
+            .execute("reset_running", sql, params! { timestamp })
             .await
     }
 
     /// Removes all DELETED rows from the queue.
     pub async fn clear_deleted(&self) -> Result<()> {
         self.pool
-            .with_timeout("clear_deleted", || async {
-                let sql = "DELETE FROM `pagestatus` WHERE `status`='DELETED'";
-                self.pool.get_conn().await?.exec_drop(sql, ()).await?;
-                Ok(())
-            })
+            .execute(
+                "clear_deleted",
+                "DELETE FROM `pagestatus` WHERE `status`='DELETED'",
+                (),
+            )
             .await
     }
 
@@ -77,29 +70,24 @@ impl PageStatusRepository {
     /// fresh chance the next time the bot runs.
     pub async fn clear_deferred(&self) -> Result<()> {
         self.pool
-            .with_timeout("clear_deferred", || async {
-                let sql = "UPDATE `pagestatus` SET `status`='FAIL', \
-                           `message`='cleared from DEFERRED on bot startup' \
-                           WHERE `status`='DEFERRED'";
-                self.pool.get_conn().await?.exec_drop(sql, ()).await?;
-                Ok(())
-            })
+            .execute(
+                "clear_deferred",
+                "UPDATE `pagestatus` SET `status`='FAIL', \
+                 `message`='cleared from DEFERRED on bot startup' \
+                 WHERE `status`='DEFERRED'",
+                (),
+            )
             .await
     }
 
     /// Records how many seconds a page took to process.
     pub async fn set_runtime(&self, pagestatus_id: u64, seconds: u64) -> Result<()> {
         self.pool
-            .with_timeout("set_runtime", || async {
-                let sql =
-                    "UPDATE `pagestatus` SET `last_runtime_sec`=:seconds WHERE `id`=:pagestatus_id";
-                self.pool
-                    .get_conn()
-                    .await?
-                    .exec_drop(sql, params! {seconds, pagestatus_id})
-                    .await?;
-                Ok(())
-            })
+            .execute(
+                "set_runtime",
+                "UPDATE `pagestatus` SET `last_runtime_sec`=:seconds WHERE `id`=:pagestatus_id",
+                params! {seconds, pagestatus_id},
+            )
             .await
     }
 
@@ -185,52 +173,40 @@ impl PageStatusRepository {
             priority,
             context,
         } = write;
-        self.pool
-            .with_timeout(context, || async {
-                let p = params! {
-                    "wiki" => wiki,
-                    "page" => page,
-                    "timestamp" => timestamp,
-                    "status" => status.as_str(),
-                    "message" => message.chars().take(200).collect::<String>(),
-                };
-                let sql = format!(
-                    "UPDATE `pagestatus` SET
-                    `status`=:status,
-                    `message`=:message,
-                    `timestamp`=:timestamp,
-                    `bot_version`=2,
-                    `priority`={priority}
-                    WHERE `wiki`=(SELECT id FROM `wikis` WHERE `name`=:wiki) AND `page`=:page"
-                );
-                self.pool
-                    .get_conn()
-                    .await?
-                    .exec_drop(sql.as_str(), p)
-                    .await?;
-                Ok(())
-            })
-            .await
+        let p = params! {
+            "wiki" => wiki,
+            "page" => page,
+            "timestamp" => timestamp,
+            "status" => status.as_str(),
+            "message" => message.chars().take(200).collect::<String>(),
+        };
+        let sql = format!(
+            "UPDATE `pagestatus` SET
+            `status`=:status,
+            `message`=:message,
+            `timestamp`=:timestamp,
+            `bot_version`=2,
+            `priority`={priority}
+            WHERE `wiki`=(SELECT id FROM `wikis` WHERE `name`=:wiki) AND `page`=:page"
+        );
+        self.pool.execute(context, &sql, p).await
     }
 
     /// Whether `page` is queued for `wiki_id`. Only pages the bot found a
     /// list on are queued, so this tells a genuine "update" link apart from a
     /// request that names any page at all.
     pub async fn has_page(&self, wiki_id: u64, page: &str) -> Result<bool> {
-        self.pool
-            .with_timeout("has_page", || async {
-                let row: Option<u64> = self
-                    .pool
-                    .get_conn()
-                    .await?
-                    .exec_first(
-                        "SELECT 1 FROM `pagestatus` WHERE `wiki`=:wiki_id AND `page`=:page LIMIT 1",
-                        params! {wiki_id, page},
-                    )
-                    .await?;
-                Ok(row.is_some())
-            })
-            .await
+        let row: Option<u64> = self
+            .pool
+            .rows(
+                "has_page",
+                "SELECT 1 FROM `pagestatus` WHERE `wiki`=:wiki_id AND `page`=:page LIMIT 1",
+                params! {wiki_id, page},
+            )
+            .await?
+            .into_iter()
+            .next();
+        Ok(row.is_some())
     }
 
     /// Queues a page for an update ahead of the others (the website's
@@ -240,20 +216,12 @@ impl PageStatusRepository {
     /// The timestamp is reset to now so an explicit request is honoured
     /// immediately, even if the page was waiting out a scheduled retry.
     pub async fn request_update(&self, wiki_id: u64, page: &str) -> Result<()> {
+        let timestamp = Self::timestamp_now();
+        let sql = "INSERT INTO `pagestatus` (`wiki`,`page`,`status`,`query_sparql`,`message`,`priority`,`timestamp`) \
+            VALUES (:wiki_id,:page,'WAITING','','',1,:timestamp) \
+            ON DUPLICATE KEY UPDATE `status`='WAITING',`priority`=1,`timestamp`=:timestamp";
         self.pool
-            .with_timeout("request_update", || async {
-                let timestamp = Self::timestamp_now();
-                let sql =
-                    "INSERT INTO `pagestatus` (`wiki`,`page`,`status`,`query_sparql`,`message`,`priority`,`timestamp`) \
-                    VALUES (:wiki_id,:page,'WAITING','','',1,:timestamp) \
-                    ON DUPLICATE KEY UPDATE `status`='WAITING',`priority`=1,`timestamp`=:timestamp";
-                self.pool
-                    .get_conn()
-                    .await?
-                    .exec_drop(sql, params! {wiki_id, page, timestamp})
-                    .await?;
-                Ok(())
-            })
+            .execute("request_update", sql, params! {wiki_id, page, timestamp})
             .await
     }
 
@@ -302,27 +270,17 @@ impl PageStatusRepository {
     }
 
     async fn get_page_for_sql(&self, sql: &str, now: String) -> Option<PageToProcess> {
-        // The Option-returning signature drops the error context; wrap in a
-        // timeout-aware closure so a wedged query at least gets logged before
-        // being converted to None.
-        let result: Result<Option<PageToProcess>> = self
-            .pool
-            .with_timeout("get_page_for_sql", || async {
-                let rows = self
-                    .pool
-                    .get_conn()
-                    .await?
-                    .exec_iter(sql, params! {now})
-                    .await?
-                    .map_and_drop(PageToProcess::from_row)
-                    .await?;
-                Ok(rows.into_iter().next())
-            })
-            .await;
-        result.unwrap_or_else(|e| {
-            log::warn!("get_page_for_sql: {e}");
-            None
-        })
+        // The Option-returning signature drops the error context; log a
+        // wedged query before converting it to None.
+        let result: Result<Vec<(u64, String, String, String)>> =
+            self.pool.rows("get_page_for_sql", sql, params! {now}).await;
+        result.map_or_else(
+            |e| {
+                log::warn!("get_page_for_sql: {e}");
+                None
+            },
+            |rows| rows.into_iter().next().map(PageToProcess::from_parts),
+        )
     }
 }
 

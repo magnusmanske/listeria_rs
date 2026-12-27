@@ -25,14 +25,9 @@ pub struct ListeriaBotWikidata {
 
 impl ListeriaBotWikidata {
     pub async fn clear_log_table(&self) -> Result<()> {
-        use wikimisc::mysql_async::prelude::Queryable;
         let pool = self.config.pool()?;
-        pool.with_timeout("clear_log_table", || async {
-            let sql = "TRUNCATE `list_log`";
-            pool.get_conn().await?.exec_drop(sql, ()).await?;
-            Ok(())
-        })
-        .await
+        pool.execute("clear_log_table", "TRUNCATE `list_log`", ())
+            .await
     }
 
     fn running_ids_string(running: &DashSet<u64>) -> String {

@@ -10,7 +10,7 @@
 
 use crate::database_pool::DatabasePool;
 use anyhow::Result;
-use wikimisc::mysql_async::{params, prelude::*};
+use wikimisc::mysql_async::params;
 
 /// Maximum length of `note`; the column is `varchar(64)`.
 const MAX_NOTE_LENGTH: usize = 64;
@@ -34,18 +34,15 @@ impl SparqlServerRepository {
     /// The schema mirrors the table already used by the bot; `server` and
     /// `note` are deliberately short because they are an index, not a log.
     pub async fn ensure_table(&self) -> Result<()> {
+        let sql = "CREATE TABLE IF NOT EXISTS `sparql_server` (\
+            `pagestatus_id` int(11) unsigned NOT NULL AUTO_INCREMENT, \
+            `server` varchar(32) NOT NULL, \
+            `note` varchar(64) NOT NULL, \
+            PRIMARY KEY (`pagestatus_id`), \
+            KEY `server` (`server`)\
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
         self.pool
-            .with_timeout("ensure_sparql_server_table", || async {
-                let sql = "CREATE TABLE IF NOT EXISTS `sparql_server` (\
-                    `pagestatus_id` int(11) unsigned NOT NULL AUTO_INCREMENT, \
-                    `server` varchar(32) NOT NULL, \
-                    `note` varchar(64) NOT NULL, \
-                    PRIMARY KEY (`pagestatus_id`), \
-                    KEY `server` (`server`)\
-                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci";
-                self.pool.get_conn().await?.exec_drop(sql, ()).await?;
-                Ok(())
-            })
+            .execute("ensure_sparql_server_table", sql, ())
             .await
     }
 
@@ -64,18 +61,15 @@ impl SparqlServerRepository {
     async fn insert(&self, pagestatus_id: u64, server: &str, note: &str) -> Result<()> {
         let server = truncate(server, MAX_SERVER_LENGTH);
         let note = truncate(note, MAX_NOTE_LENGTH);
+        let sql = "INSERT INTO `sparql_server` (`pagestatus_id`,`server`,`note`) \
+            VALUES (:pagestatus_id,:server,:note) \
+            ON DUPLICATE KEY UPDATE `server`=VALUES(`server`),`note`=VALUES(`note`)";
         self.pool
-            .with_timeout("record_sparql_server", || async {
-                let sql = "INSERT INTO `sparql_server` (`pagestatus_id`,`server`,`note`) \
-                    VALUES (:pagestatus_id,:server,:note) \
-                    ON DUPLICATE KEY UPDATE `server`=VALUES(`server`),`note`=VALUES(`note`)";
-                self.pool
-                    .get_conn()
-                    .await?
-                    .exec_drop(sql, params! {pagestatus_id, server, note})
-                    .await?;
-                Ok(())
-            })
+            .execute(
+                "record_sparql_server",
+                sql,
+                params! {pagestatus_id, server, note},
+            )
             .await
     }
 }

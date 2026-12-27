@@ -8,7 +8,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::LazyLock;
-use wikimisc::mysql_async::{self, from_row, prelude::*};
+use wikimisc::mysql_async::{self, prelude::*};
 
 const COLUMNS: &str = "id,name,owner,wdq,config,items,number_of_items,\
     CAST(created AS CHAR),CAST(last_update AS CHAR),sparql";
@@ -152,10 +152,10 @@ impl DynamicListRepository {
     }
 
     pub(super) async fn get(&self, id: u64) -> Result<Option<DynamicList>> {
-        let lists = self
-            .select("get_list", "WHERE id=? LIMIT 1", vec![id.into()])
+        let rows = self
+            .select_rows::<Row>("get_list", COLUMNS, "WHERE id=? LIMIT 1", vec![id.into()])
             .await?;
-        Ok(lists.into_iter().next())
+        Ok(rows.into_iter().next().map(DynamicList::from))
     }
 
     /// The `limit` lists created (or saved) last.
@@ -225,77 +225,51 @@ impl DynamicListRepository {
 
     /// Saves list `id`.
     pub(super) async fn update(&self, id: u64, list: &ListInput, now: DateTime<Utc>) -> Result<()> {
-        self.pool
-            .with_timeout("update_list", || async {
-                let sql = "UPDATE list SET name=?,sparql=?,config=?,created=? WHERE id=?";
-                let params = (
-                    &list.name,
-                    &list.sparql,
-                    list.config.to_string(),
-                    db_timestamp(now),
-                    id,
-                );
-                self.pool.get_conn().await?.exec_drop(sql, params).await?;
-                Ok(())
-            })
-            .await
+        let sql = "UPDATE list SET name=?,sparql=?,config=?,created=? WHERE id=?";
+        let params = (
+            &list.name,
+            &list.sparql,
+            list.config.to_string(),
+            db_timestamp(now),
+            id,
+        );
+        self.pool.execute("update_list", sql, params).await
     }
 
     /// Sets the items of list `id`.
     pub(super) async fn set_items(&self, id: u64, items: &[u64], now: DateTime<Utc>) -> Result<()> {
-        self.pool
-            .with_timeout("set_list_items", || async {
-                let sql = "UPDATE list SET items=?,number_of_items=?,last_update=? WHERE id=?";
-                let params = (items_column(items), items.len(), db_timestamp(now), id);
-                self.pool.get_conn().await?.exec_drop(sql, params).await?;
-                Ok(())
-            })
-            .await
+        let sql = "UPDATE list SET items=?,number_of_items=?,last_update=? WHERE id=?";
+        let params = (items_column(items), items.len(), db_timestamp(now), id);
+        self.pool.execute("set_list_items", sql, params).await
     }
 
-    async fn select(
+    async fn select_rows<R>(
         &self,
         operation: &str,
+        columns: &str,
         clauses: &str,
         params: Vec<mysql_async::Value>,
-    ) -> Result<Vec<DynamicList>> {
-        self.pool
-            .with_timeout(operation, || async {
-                let sql = format!("SELECT {COLUMNS} FROM list {clauses}");
-                let rows = self
-                    .pool
-                    .get_conn()
-                    .await?
-                    .exec_iter(sql, params)
-                    .await?
-                    .map_and_drop(from_row::<Row>)
-                    .await?;
-                Ok(rows.into_iter().map(DynamicList::from).collect())
-            })
-            .await
+    ) -> Result<Vec<R>>
+    where
+        R: FromRow + Send + 'static,
+    {
+        let sql = format!("SELECT {columns} FROM list {clauses}");
+        self.pool.rows(operation, &sql, params).await
     }
 
-    /// [`Self::select`] for lists of lists, which leave the items out.
+    /// [`Self::select_rows`] for lists of lists, which leave the items out.
     async fn select_summaries(
         &self,
         operation: &str,
         clauses: &str,
         params: Vec<mysql_async::Value>,
     ) -> Result<Vec<DynamicListSummary>> {
-        self.pool
-            .with_timeout(operation, || async {
-                let sql = format!("SELECT {SUMMARY_COLUMNS} FROM list {clauses}");
-                let rows = self
-                    .pool
-                    .get_conn()
-                    .await?
-                    .exec_iter(sql, params)
-                    .await?
-                    .map_and_drop(from_row::<SummaryRow>)
-                    .await?;
-                Ok(rows.into_iter().map(DynamicListSummary::from).collect())
-            })
-            .await
+        Ok(self
+            .select_rows::<SummaryRow>(operation, SUMMARY_COLUMNS, clauses, params)
+            .await?
+            .into_iter()
+            .map(DynamicListSummary::from)
+            .collect())
     }
 }
 

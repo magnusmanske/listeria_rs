@@ -4,7 +4,7 @@ use crate::configuration::Configuration;
 use anyhow::{Result, anyhow};
 use std::future::Future;
 use std::time::Duration;
-use wikimisc::mysql_async::Conn;
+use wikimisc::mysql_async::{Conn, Params, from_row, prelude::*};
 use wikimisc::toolforge::pool::CustomPool;
 
 #[derive(Debug, Clone)]
@@ -59,6 +59,36 @@ impl DatabasePool {
                     self.query_timeout.as_secs()
                 )
             })?
+    }
+
+    /// Runs a statement (INSERT, UPDATE, DELETE, DDL) within the query timeout.
+    pub async fn execute<P>(&self, operation: &str, sql: &str, params: P) -> Result<()>
+    where
+        P: Into<Params> + Send,
+    {
+        self.with_timeout(operation, || async move {
+            self.get_conn().await?.exec_drop(sql, params).await?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Runs a query and collects its rows within the query timeout.
+    pub async fn rows<P, R>(&self, operation: &str, sql: &str, params: P) -> Result<Vec<R>>
+    where
+        P: Into<Params> + Send,
+        R: FromRow + Send + 'static,
+    {
+        self.with_timeout(operation, || async move {
+            Ok(self
+                .get_conn()
+                .await?
+                .exec_iter(sql, params)
+                .await?
+                .map_and_drop(from_row::<R>)
+                .await?)
+        })
+        .await
     }
 
     /// Builds the pool from the `mysql` config object.
