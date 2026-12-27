@@ -820,13 +820,15 @@ impl ListeriaList {
     }
 
     fn label_columns(&mut self) {
-        let mut columns = Vec::with_capacity(self.columns.len());
-        for c in &self.columns {
-            let mut c = c.clone();
-            c.generate_label(self);
-            columns.push(c);
-        }
-        self.columns = columns;
+        self.columns = self
+            .columns
+            .iter()
+            .map(|column| {
+                let mut column = column.clone();
+                column.generate_label(self);
+                column
+            })
+            .collect();
     }
 
     pub async fn get_autodesc_description(&self, e: &MyEntity) -> Result<String> {
@@ -1079,12 +1081,9 @@ impl ListeriaList {
     }
 
     pub fn is_main_wikibase_wiki(&self) -> bool {
-        if self.page_params.config().is_single_wiki() {
-            true
-        } else {
-            let default_wiki = format!("{}wiki", self.page_params.config().get_default_api());
-            self.page_params.wiki() == default_wiki
-        }
+        let config = self.page_params.config();
+        config.is_single_wiki()
+            || self.page_params.wiki() == format!("{}wiki", config.get_default_api())
     }
 
     pub fn get_item_wiki_target(&self, entity_id: &str) -> String {
@@ -1100,13 +1099,10 @@ impl ListeriaList {
     }
 
     pub fn get_item_link_with_fallback(&self, entity_id: &str) -> String {
-        let quotes = if self.is_main_wikibase_wiki() {
-            ""
-        } else {
-            "''"
-        };
+        let main_wiki = self.is_main_wikibase_wiki();
+        let quotes = if main_wiki { "" } else { "''" };
         let label = self.get_label_with_fallback(entity_id);
-        let label_part = if self.is_main_wikibase_wiki() && entity_id == label {
+        let label_part = if main_wiki && entity_id == label {
             String::new()
         } else {
             format!("|{label}")

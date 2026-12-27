@@ -26,9 +26,7 @@ impl Reference {
     /// Creates a new reference from a snak array
     #[must_use]
     pub fn new_from_snaks(snaks: &[Snak], language: &str) -> Option<Self> {
-        let mut ret = Self {
-            ..Default::default()
-        };
+        let mut ret = Self::default();
 
         for snak in snaks.iter() {
             match snak.property() {
@@ -139,23 +137,31 @@ impl Reference {
         ret
     }
 
+    /// The string value of a snak, if it has one.
+    fn string_value(snak: &Snak) -> Option<String> {
+        match snak.data_value().as_ref()?.value() {
+            Value::StringValue(value) => Some(value.clone()),
+            _ => None,
+        }
+    }
+
+    /// The formatted time value of a snak, if it has one.
+    fn time_value(snak: &Snak) -> Option<String> {
+        match snak.data_value().as_ref()?.value() {
+            Value::Time(value) => Some(Self::describe_time(value)),
+            _ => None,
+        }
+    }
+
     /// Extracts the archive URL (P1065) from a snak. Codeberg #22.
     fn extract_archive_url(snak: &Snak, ret: &mut Reference) {
-        if let Some(dv) = snak.data_value()
-            && let Value::StringValue(url) = dv.value()
-        {
-            ret.archive_url = Some(url.to_owned());
-        }
+        ret.archive_url = Self::string_value(snak);
     }
 
     /// Extracts the archive date (P2960) from a snak. Codeberg #22.
     /// Uses the same precision-aware formatting as access-date (P813).
     fn extract_archive_date(snak: &Snak, ret: &mut Reference) {
-        if let Some(dv) = snak.data_value()
-            && let Value::Time(tv) = dv.value()
-        {
-            ret.archive_date = Some(Self::describe_time(tv));
-        }
+        ret.archive_date = Self::time_value(snak);
     }
 
     /// Extracts the stated_in info from a snak
@@ -170,11 +176,7 @@ impl Reference {
 
     /// Extracts the timestamp from a snak
     fn extract_timestamp(snak: &Snak, ret: &mut Reference) {
-        if let Some(dv) = snak.data_value()
-            && let Value::Time(tv) = dv.value()
-        {
-            ret.date = Some(Self::describe_time(tv));
-        }
+        ret.date = Self::time_value(snak);
     }
 
     /// A time value as precise as it is, in English: `2025-06-15`, `2025-06`,
@@ -205,12 +207,7 @@ impl Reference {
 
     /// Extracts the reference URL from a snak
     fn extract_reference_url(snak: &Snak, ret: &mut Reference) {
-        // Reference URL
-        if let Some(dv) = snak.data_value()
-            && let Value::StringValue(url) = dv.value()
-        {
-            ret.url = Some(url.to_owned());
-        }
+        ret.url = Self::string_value(snak);
     }
 }
 

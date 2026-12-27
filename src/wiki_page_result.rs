@@ -167,33 +167,34 @@ impl WikiPageResult {
         {
             self.result = PageStatus::Translation;
             self.message = "This page is a translation".into();
+            return;
         }
-        if self
-            .message
-            .contains("Connection reset by peer (os error 104)")
+        const REPLACEMENTS: &[(&str, &str)] = &[
+            (
+                "Connection reset by peer (os error 104)",
+                "104_RESET_BY_PEER",
+            ),
+            ("api.php): operation timed out", "WIKI_TIMEOUT"),
+            ("/sparql): operation timed out", "SPARQL_TIMEOUT"),
+            (
+                "expected value at line 1 column 1: SPARQL-QUERY:",
+                "SPARQL_ERROR",
+            ),
+        ];
+        if let Some((_, replacement)) = REPLACEMENTS
+            .iter()
+            .find(|(needle, _)| self.message.contains(needle))
         {
-            self.message = "104_RESET_BY_PEER".into();
+            self.message = (*replacement).to_string();
+            return;
         }
-        if self.message.contains("api.php): operation timed out") {
-            self.message = "WIKI_TIMEOUT".into();
-        }
-        if self.message.contains("/sparql): operation timed out") {
-            self.message = "SPARQL_TIMEOUT".into();
-        }
-        if self
-            .message
-            .contains("expected value at line 1 column 1: SPARQL-QUERY:")
-        {
-            self.message = "SPARQL_ERROR".into();
-        }
-        if self.message.contains("No 'sparql' parameter in Template") {
-            self.message = format!("SPARQL_ERROR {}", self.message);
-        }
-        if self
-            .message
-            .contains("Could not determine SPARQL variable for item")
-        {
-            self.message = format!("SPARQL_ERROR {}", self.message);
+        for needle in [
+            "No 'sparql' parameter in Template",
+            "Could not determine SPARQL variable for item",
+        ] {
+            if self.message.contains(needle) {
+                self.message = format!("SPARQL_ERROR {}", self.message);
+            }
         }
     }
 }

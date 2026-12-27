@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use wikimisc::{
     entity_id::EntityId,
     sparql_table_vec::SparqlTableVec,
-    wikibase::{Snak, SnakDataType, entity::EntityTrait},
+    wikibase::{Snak, SnakDataType, Value as WikibaseValue, entity::EntityTrait},
 };
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -176,47 +176,39 @@ impl ResultRow {
         // when parsing `sort=?foo`. Match the two representations so that
         // `sort=?variable` lines up with either kind of column.
         let variable = variable.to_uppercase();
-        match list
-            .columns()
+        list.columns()
             .iter()
-            .enumerate()
-            .find(|(_colnum, col)| col.obj().field_variable() == Some(variable.as_str()))
-        {
-            Some((colnum, _col)) => match self.cells.get(colnum) {
-                Some(cell) => cell.get_sortkey(),
-                None => String::new(),
-            },
-            None => String::new(),
-        }
+            .position(|col| col.obj().field_variable() == Some(variable.as_str()))
+            .and_then(|colnum| self.cells.get(colnum))
+            .map(ResultCell::get_sortkey)
+            .unwrap_or_default()
     }
 
     /// Get the sortkey from a snak
     async fn get_sortkey_from_snak(&self, snak: &Snak, list: &impl RenderContext) -> String {
         match snak.data_value() {
             Some(data_value) => match data_value.value() {
-                wikimisc::wikibase::value::Value::Coordinate(c) => format!(
+                WikibaseValue::Coordinate(c) => format!(
                     "{}/{}/{}",
                     c.latitude(),
                     c.longitude(),
                     c.precision().unwrap_or(0.0)
                 ),
-                wikimisc::wikibase::value::Value::MonoLingual(m) => {
-                    format!("{}:{}", m.language(), m.text())
-                }
-                wikimisc::wikibase::value::Value::Entity(entity) => {
+                WikibaseValue::MonoLingual(m) => format!("{}:{}", m.language(), m.text()),
+                WikibaseValue::Entity(entity) => {
                     list.get_label_with_fallback_lang(entity.id(), list.language())
                         .await
                 }
-                wikimisc::wikibase::value::Value::Quantity(q) => format!("{}", q.amount()),
-                wikimisc::wikibase::value::Value::StringValue(s) => s.to_owned(),
-                wikimisc::wikibase::value::Value::Time(t) => {
+                WikibaseValue::Quantity(q) => format!("{}", q.amount()),
+                WikibaseValue::StringValue(s) => s.to_owned(),
+                WikibaseValue::Time(t) => {
                     // Extract the year from the ISO time string for numeric sorting.
                     // Format: +YYYY-MM-DDT... or -YYYY-MM-DDT...
                     ResultCellPart::time_sort_year(t.time())
                         .map(|y| y.to_string())
                         .unwrap_or_default()
                 }
-                wikimisc::wikibase::value::Value::EntitySchema(v) => v.id().to_owned(),
+                WikibaseValue::EntitySchema(v) => v.id().to_owned(),
             },
             None => "".to_string(),
         }
