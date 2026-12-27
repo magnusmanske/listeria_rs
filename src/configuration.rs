@@ -497,9 +497,7 @@ impl Configuration {
     /// Sets up APIs, database connections, and template mappings.
     pub async fn new_from_json(j: Value) -> Result<Self> {
         let mut ret: Self = Self {
-            max_mw_apis_per_wiki: j["max_mw_apis_per_wiki"]
-                .as_u64()
-                .and_then(|u| u.try_into().ok()),
+            max_mw_apis_per_wiki: Self::json_into(&j["max_mw_apis_per_wiki"]),
             is_single_wiki: j["template_start"].as_str().is_some()
                 && j["template_end"].as_str().is_some()
                 && j["apis"]["wiki"].as_str().is_some(),
@@ -565,19 +563,22 @@ impl Configuration {
         if let Some(name) = &self.qlever_endpoint {
             return Some(name.as_str());
         }
-        for url in [WIKIDATA_MAIN_URL, QLEVER_WIKIDATA_URL] {
-            let mut names: Vec<&String> = self
-                .sparql_endpoints
-                .iter()
-                .filter(|(_name, endpoint)| endpoint.url() == url)
-                .map(|(name, _endpoint)| name)
-                .collect();
-            names.sort();
-            if let Some(name) = names.first() {
-                return Some(name.as_str());
-            }
-        }
-        None
+        [WIKIDATA_MAIN_URL, QLEVER_WIKIDATA_URL]
+            .into_iter()
+            .find_map(|url| self.endpoint_name_for_url(url))
+    }
+
+    /// The configured name of the endpoint at `url`, alphabetically first
+    /// when several names share a URL.
+    fn endpoint_name_for_url(&self, url: &str) -> Option<&str> {
+        let mut names: Vec<&str> = self
+            .sparql_endpoints
+            .iter()
+            .filter(|(_name, endpoint)| endpoint.url() == url)
+            .map(|(name, _endpoint)| name.as_str())
+            .collect();
+        names.sort_unstable();
+        names.first().copied()
     }
 
     /// The endpoint named by [`Self::qlever_endpoint_name`], with its
@@ -593,15 +594,8 @@ impl Configuration {
     /// known endpoint's conventional name, else the URL's host. The column is
     /// only 32 characters wide.
     pub fn sparql_endpoint_label(&self, url: &str) -> String {
-        let mut names: Vec<&String> = self
-            .sparql_endpoints
-            .iter()
-            .filter(|(_name, endpoint)| endpoint.url() == url)
-            .map(|(name, _endpoint)| name)
-            .collect();
-        names.sort();
-        if let Some(name) = names.first() {
-            return (*name).clone();
+        if let Some(name) = self.endpoint_name_for_url(url) {
+            return name.to_string();
         }
         match url {
             WDQS_URL => "wdqs-v1",
@@ -1025,38 +1019,26 @@ impl Configuration {
         if !self.is_single_wiki && self.default_api.is_empty() {
             return Err(anyhow!("default_api must be set in multi-wiki mode"));
         }
-        if self.max_sparql_simultaneous == 0 {
-            return Err(anyhow!("max_sparql_simultaneous must be > 0"));
-        }
-        if self.max_sparql_response_mb == 0 {
-            return Err(anyhow!("max_sparql_response_mb must be > 0"));
-        }
-        if self.max_list_items == 0 {
-            return Err(anyhow!("max_list_items must be > 0"));
-        }
-        if self.max_list_cells == 0 {
-            return Err(anyhow!("max_list_cells must be > 0"));
-        }
-        if self.max_threads == 0 {
-            return Err(anyhow!("max_threads must be > 0"));
-        }
-        if self.api_timeout == 0 {
-            return Err(anyhow!("api_timeout must be > 0"));
-        }
-        if self.maxlag_retry_attempts == 0 {
-            return Err(anyhow!("maxlag_retry_attempts must be > 0"));
-        }
-        if self.maxlag_retry_delay_sec == 0 {
-            return Err(anyhow!("maxlag_retry_delay_sec must be > 0"));
-        }
-        if self.max_concurrent_entry_queries == 0 {
-            return Err(anyhow!("max_concurrent_entry_queries must be > 0"));
-        }
-        if self.page_timeout_sec == 0 {
-            return Err(anyhow!("page_timeout_sec must be > 0"));
-        }
-        if self.db_query_timeout_sec == 0 {
-            return Err(anyhow!("db_query_timeout_sec must be > 0"));
+        Self::require_positive("max_sparql_simultaneous", &self.max_sparql_simultaneous)?;
+        Self::require_positive("max_sparql_response_mb", &self.max_sparql_response_mb)?;
+        Self::require_positive("max_list_items", &self.max_list_items)?;
+        Self::require_positive("max_list_cells", &self.max_list_cells)?;
+        Self::require_positive("max_threads", &self.max_threads)?;
+        Self::require_positive("api_timeout", &self.api_timeout)?;
+        Self::require_positive("maxlag_retry_attempts", &self.maxlag_retry_attempts)?;
+        Self::require_positive("maxlag_retry_delay_sec", &self.maxlag_retry_delay_sec)?;
+        Self::require_positive(
+            "max_concurrent_entry_queries",
+            &self.max_concurrent_entry_queries,
+        )?;
+        Self::require_positive("page_timeout_sec", &self.page_timeout_sec)?;
+        Self::require_positive("db_query_timeout_sec", &self.db_query_timeout_sec)?;
+        Ok(())
+    }
+
+    fn require_positive<T: Default + PartialEq>(name: &str, value: &T) -> Result<()> {
+        if *value == T::default() {
+            return Err(anyhow!("{name} must be > 0"));
         }
         Ok(())
     }
@@ -1218,8 +1200,8 @@ impl Configuration {
         if j["max_concurrent"].is_null() {
             return Ok(None);
         }
-        match j["max_concurrent"].as_u64() {
-            Some(n) if n > 0 => Ok(Some(n as usize)),
+        match Self::json_into::<usize>(&j["max_concurrent"]) {
+            Some(n) if n > 0 => Ok(Some(n)),
             _ => Err(anyhow!(
                 "sparql_endpoints.{name}.max_concurrent must be a positive integer"
             )),
@@ -1275,6 +1257,12 @@ impl Configuration {
         self.edit_summaries = Self::string_map(j, "edit_summaries");
     }
 
+    /// A non-negative integer from the JSON config value `value`, or `None`
+    /// when it is missing, not a number or does not fit `T`.
+    fn json_into<T: TryFrom<u64>>(value: &Value) -> Option<T> {
+        value.as_u64().and_then(|number| number.try_into().ok())
+    }
+
     fn string_list(j: &Value, key: &str) -> Option<Vec<String>> {
         let list = j[key].as_array()?;
         Some(
@@ -1314,9 +1302,7 @@ impl Configuration {
     }
 
     fn new_from_json_misc(&mut self, j: &Value) {
-        self.max_mw_apis_total = j["max_mw_apis_total"]
-            .as_u64()
-            .and_then(|u| u.try_into().ok());
+        self.max_mw_apis_total = Self::json_into(&j["max_mw_apis_total"]);
         self.default_api = j["default_api"].as_str().unwrap_or_default().to_string();
         self.query_endpoint = j["query_endpoint"].as_str().map(|s| s.to_string());
         self.default_language = j["default_language"]
@@ -1328,23 +1314,15 @@ impl Configuration {
         self.max_sparql_response_mb = j["max_sparql_response_mb"]
             .as_u64()
             .unwrap_or(DEFAULT_MAX_SPARQL_RESPONSE_MB);
-        self.max_list_items = j["max_list_items"]
-            .as_u64()
-            .and_then(|u| u.try_into().ok())
-            .unwrap_or(DEFAULT_MAX_LIST_ITEMS);
-        self.max_list_cells = j["max_list_cells"]
-            .as_u64()
-            .and_then(|u| u.try_into().ok())
-            .unwrap_or(DEFAULT_MAX_LIST_CELLS);
+        self.max_list_items =
+            Self::json_into(&j["max_list_items"]).unwrap_or(DEFAULT_MAX_LIST_ITEMS);
+        self.max_list_cells =
+            Self::json_into(&j["max_list_cells"]).unwrap_or(DEFAULT_MAX_LIST_CELLS);
         self.default_thumbnail_size = j["default_thumbnail_size"].as_u64();
-        self.max_local_cached_entities = j["max_local_cached_entities"]
-            .as_u64()
-            .and_then(|u| u.try_into().ok())
-            .unwrap_or(5000);
-        self.max_concurrent_entry_queries = j["max_concurrent_entry_queries"]
-            .as_u64()
-            .and_then(|u| u.try_into().ok())
-            .unwrap_or(5);
+        self.max_local_cached_entities =
+            Self::json_into(&j["max_local_cached_entities"]).unwrap_or(5000);
+        self.max_concurrent_entry_queries =
+            Self::json_into(&j["max_concurrent_entry_queries"]).unwrap_or(5);
         self.api_timeout = j["api_timeout"].as_u64().unwrap_or(360);
         self.maxlag_retry_attempts = j["maxlag_retry_attempts"]
             .as_u64()
@@ -1356,22 +1334,11 @@ impl Configuration {
         self.db_query_timeout_sec = j["db_query_timeout_sec"].as_u64().unwrap_or(30);
         self.ms_delay_after_edit = j["ms_delay_after_edit"].as_u64();
         self.delay_after_page_check_sec = j["delay_after_page_check_sec"].as_u64();
-        self.max_threads = j["max_threads"]
-            .as_u64()
-            .and_then(|u| u.try_into().ok())
-            .unwrap_or(8);
-        self.status_server_port = j["status_server_port"]
-            .as_u64()
-            .and_then(|u| u.try_into().ok());
+        self.max_threads = Self::json_into(&j["max_threads"]).unwrap_or(8);
+        self.status_server_port = Self::json_into(&j["status_server_port"]);
         self.profiling = j["profiling"].as_bool().unwrap_or_default();
         self.quiet = j["quiet"].as_bool().unwrap_or_default();
-        if let Some(obj) = j["wiki_name_aliases"].as_object() {
-            for (k, v) in obj {
-                if let Some(target) = v.as_str() {
-                    self.wiki_name_aliases.insert(k.clone(), target.to_string());
-                }
-            }
-        }
+        self.wiki_name_aliases = Self::string_map(j, "wiki_name_aliases");
         if let Some(arr) = j["case_sensitive_wikis"].as_array() {
             for v in arr {
                 if let Some(name) = v.as_str() {
