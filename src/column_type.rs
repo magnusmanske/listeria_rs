@@ -11,7 +11,7 @@ use crate::render_context::RenderContext;
 use crate::result_cell_part::{
     AutoDesc, EntityInfo, LinkTarget, LocalLinkInfo, PartWithReference, ResultCellPart,
 };
-use crate::template_params::{ReferencesParameter, parse_param_id};
+use crate::template_params::{ReferencesParameter, is_variable_name, parse_param_id};
 use wikimisc::entity_id::EntityKind;
 use wikimisc::sparql_table_vec::SparqlTableVec;
 use wikimisc::wikibase::{Statement, entity::EntityTrait};
@@ -50,9 +50,7 @@ impl ColumnType {
     /// Try to parse a slash-separated compound like "P31/P580" or "P39/Q41582/P580"
     /// from already-trimmed parts.
     fn parse_slash_compound(s: &str) -> Option<Self> {
-        let trimmed = s.trim();
-        // Split on '/' and trim each part
-        let parts: Vec<&str> = trimmed.split('/').map(|p| p.trim()).collect();
+        let parts: Vec<&str> = s.split('/').map(str::trim).collect();
         match parts.len() {
             2 => {
                 let p1 = parse_param_id(parts[0], EntityKind::Property)?;
@@ -117,19 +115,11 @@ impl ColumnType {
         // parameter the page's row template expected. If the query does not
         // return that variable, the column still renders empty, so the only
         // change is for names the query actually provides.
-        if Self::is_variable_name(trimmed) {
+        if is_variable_name(trimmed) {
             return ColumnType::Field(trimmed.to_uppercase());
         }
 
         ColumnType::Unknown
-    }
-
-    /// Can `s` name a SPARQL result variable? Excludes entity IDs (`Q…`/`P…`),
-    /// which are handled by other branches (or are an outright typo).
-    fn is_variable_name(s: &str) -> bool {
-        !s.is_empty()
-            && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            && parse_param_id(s, EntityKind::Item).is_none()
     }
 
     fn parse_from_lowercase_prefix(lower_trimmed: &str) -> Option<Self> {
@@ -146,7 +136,7 @@ impl ColumnType {
                 return Some(ColumnType::File(FileSource::Property(property)));
             }
             // A bare variable name, like plain columns accept (issue #184).
-            if Self::is_variable_name(rest) {
+            if is_variable_name(rest) {
                 return Some(ColumnType::File(FileSource::Field(rest.to_uppercase())));
             }
         }
@@ -477,8 +467,7 @@ impl ColumnType {
         match wiki {
             "commonswiki" => "commons".to_string(),
             "wikidatawiki" => "d".to_string(),
-            w if w.ends_with("wiki") => w[..w.len() - 4].to_string(),
-            w => w.to_string(),
+            w => w.strip_suffix("wiki").unwrap_or(w).to_string(),
         }
     }
 

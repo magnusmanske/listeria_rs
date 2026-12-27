@@ -35,17 +35,20 @@ impl ResultCellPart {
         try_localize: bool,
         colnum: usize,
     ) -> String {
+        let target = list.get_item_wiki_target(id);
+        let make_link = |label: &str, plain: bool| {
+            if plain || list.is_main_wikibase_wiki() {
+                format!("[[{target}|{label}]]")
+            } else {
+                format!("''[[{target}|{label}]]''")
+            }
+        };
+
         if !try_localize {
             let is_item_column = list
                 .column(colnum)
                 .is_some_and(|col| *col.obj() == ColumnType::Item);
-
-            let target = list.get_item_wiki_target(id);
-            return if list.is_main_wikibase_wiki() || is_item_column {
-                format!("[[{target}|{id}]]")
-            } else {
-                format!("''[[{target}|{id}]]''")
-            };
+            return make_link(id, is_item_column);
         }
 
         let entity_id_link = list.get_item_link_with_fallback(id).await;
@@ -58,13 +61,7 @@ impl ResultCellPart {
             .map_or_else(|| list.default_language(), |_| list.language().to_string());
 
         let use_label = list.get_label_with_fallback_lang(id, &use_language).await;
-        let target = list.get_item_wiki_target(id);
-        let labeled_entity_link = if list.is_main_wikibase_wiki() {
-            format!("[[{target}|{use_label}]]")
-        } else {
-            format!("''[[{target}|{use_label}]]''")
-        };
-
+        let labeled_entity_link = make_link(&use_label, false);
         Self::render_entity_link(list, use_label, id, labeled_entity_link)
     }
 

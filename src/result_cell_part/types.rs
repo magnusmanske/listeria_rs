@@ -84,16 +84,10 @@ impl ExternalIdInfo {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutoDesc {
     entity_id: String,
     desc: Option<String>,
-}
-
-impl PartialEq for AutoDesc {
-    fn eq(&self, other: &Self) -> bool {
-        self.entity_id == other.entity_id && self.desc == other.desc
-    }
 }
 
 impl AutoDesc {

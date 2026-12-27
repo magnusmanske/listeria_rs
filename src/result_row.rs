@@ -71,15 +71,14 @@ impl ResultRow {
 
     /// Remove all but the first part of each cell
     pub fn remove_excess_files(&mut self) {
-        self.cells.iter_mut().for_each(|cell| {
-            if let Some(part) = cell.parts().first() {
-                let has_files = matches!(*part.part(), ResultCellPart::File(_));
-                if has_files {
-                    let first_part = part.clone();
-                    cell.set_parts(vec![first_part]);
-                }
+        for cell in &mut self.cells {
+            if let Some(part) = cell.parts().first()
+                && matches!(part.part(), ResultCellPart::File(_))
+            {
+                let first_part = part.clone();
+                cell.set_parts(vec![first_part]);
             }
-        });
+        }
     }
 
     /// Remove shadow files from cells

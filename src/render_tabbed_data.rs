@@ -150,10 +150,8 @@ impl RendererTabbedData {
         let start_template = RE_TABBED_DATA_MARKER.replace(start_template, "");
 
         // Add tabbed data marker
-        format!(
-            "{}\n|tabbed_data=1}}}}",
-            start_template[0..start_template.len() - 2].trim()
-        )
+        let inner = start_template.strip_suffix("}}").unwrap_or(&start_template);
+        format!("{}\n|tabbed_data=1}}}}", inner.trim())
     }
 
     fn build_new_wikitext(before: &str, start_template: &str, append: &str) -> String {
@@ -170,20 +168,11 @@ impl RendererTabbedData {
     }
 
     fn get_wikitext_captures(caps: &regex::Captures<'_>) -> (String, String, String, String) {
-        (
-            caps.get(1)
-                .map(|m| m.as_str().to_string())
-                .unwrap_or_default(),
-            caps.get(2)
-                .map(|m| m.as_str().to_string())
-                .unwrap_or_default(),
-            caps.get(3)
-                .map(|m| m.as_str().to_string())
-                .unwrap_or_default(),
-            caps.get(4)
-                .map(|m| m.as_str().to_string())
-                .unwrap_or_default(),
-        )
+        let cap = |i| {
+            caps.get(i)
+                .map_or_else(String::new, |m| m.as_str().to_string())
+        };
+        (cap(1), cap(2), cap(3), cap(4))
     }
 
     pub async fn write_tabbed_data(
@@ -210,8 +199,8 @@ impl RendererTabbedData {
             ("recreate", "true"),
             ("token", token.as_str()),
         ]
-        .iter()
-        .map(|x| (x.0.to_string(), x.1.to_string()))
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
         // No need to check if this is the same as the existing data; MW API will return OK but not actually edit
         let result = api.post_query_api_json_mut(&params).await?;
@@ -232,30 +221,19 @@ impl RendererTabbedData {
     }
 
     fn separate_start_template(blob: &str) -> Option<(String, String)> {
-        let mut split_at: Option<usize> = None;
         let mut curly_count: i32 = 0;
-        blob.char_indices().for_each(|(pos, c)| {
+        for (pos, c) in blob.char_indices() {
             match c {
-                '{' => {
-                    curly_count += 1;
-                }
-                '}' => {
-                    curly_count -= 1;
-                }
+                '{' => curly_count += 1,
+                '}' => curly_count -= 1,
                 _ => {}
             }
-            if curly_count == 0 && split_at.is_none() {
-                split_at = Some(pos + 1);
+            if curly_count == 0 {
+                let end = pos + c.len_utf8();
+                return Some((blob[..end].to_string(), blob[end..].to_string()));
             }
-        });
-        match split_at {
-            Some(pos) => {
-                let mut template = blob.to_string();
-                let rest = template.split_off(pos);
-                Some((template, rest))
-            }
-            None => None,
         }
+        None
     }
 }
 

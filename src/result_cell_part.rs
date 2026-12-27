@@ -77,23 +77,6 @@ pub enum ResultCellPart {
 }
 
 impl ResultCellPart {
-    fn localize_snak_list(
-        ecw: &EntityContainerWrapper,
-        wiki: &str,
-        language: &str,
-        v: &mut [PartWithReference],
-    ) {
-        for part_with_reference in v.iter_mut() {
-            let result_cell_part = &mut part_with_reference.part;
-            if let ResultCellPart::Entity(entity_info) = result_cell_part
-                && entity_info.try_localize
-                && let Some(ll) = ecw.entity_to_local_link(&entity_info.id, wiki, language)
-            {
-                *result_cell_part = ll;
-            }
-        }
-    }
-
     pub fn localize_item_links(
         &mut self,
         ecw: &EntityContainerWrapper,
@@ -107,7 +90,11 @@ impl ResultCellPart {
                 };
             }
             ResultCellPart::SnakList(v) => {
-                Self::localize_snak_list(ecw, wiki, language, v);
+                for part_with_reference in v.iter_mut() {
+                    part_with_reference
+                        .part
+                        .localize_item_links(ecw, wiki, language);
+                }
             }
             _ => {}
         }

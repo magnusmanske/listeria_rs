@@ -10,51 +10,18 @@ pub struct Template {
 
 impl Template {
     pub fn new_from_params(text: &str) -> Result<Self> {
-        let mut curly_braces: i32 = 0;
-        let mut parts: Vec<String> = Vec::new();
-        let mut part = String::new();
-        let mut quoted = false;
-        let mut quote_char: char = ' ';
-        for c in text.chars() {
-            match c {
-                '\'' | '"' => {
-                    if quoted {
-                        if quote_char == c {
-                            quoted = false;
-                        }
-                    } else {
-                        quoted = true;
-                        quote_char = c;
-                    }
-                    part.push(c);
-                }
-                '{' => {
-                    curly_braces += 1;
-                    part.push(c);
-                }
-                '}' => {
-                    curly_braces -= 1;
-                    part.push(c);
-                }
-                '|' if curly_braces == 0 && !quoted => {
-                    parts.push(std::mem::take(&mut part));
-                }
-                _ => {
-                    part.push(c);
-                }
-            }
-        }
-        parts.push(part);
-        if quoted {
+        let (parts, unclosed_quote) = Self::top_level_segments(text);
+        if let Some(quote_char) = unclosed_quote {
             return Err(anyhow!("Unclosed quote: {quote_char}"));
         }
 
         let params: HashMap<String, String> = parts
             .iter()
-            .filter_map(|part_tmp| {
-                let pos = part_tmp.find('=')?;
-                let k = part_tmp.get(0..pos)?.trim().to_string();
-                let v = part_tmp.get(pos + 1..)?.trim().to_string();
+            .filter_map(|(start, end)| {
+                let part = text.get(*start..*end)?;
+                let pos = part.find('=')?;
+                let k = part.get(0..pos)?.trim().to_string();
+                let v = part.get(pos + 1..)?.trim().to_string();
                 Some((k, v))
             })
             .collect();
@@ -100,7 +67,7 @@ impl Template {
         endpoint: &str,
     ) -> Option<String> {
         let body = text.strip_prefix("{{")?.strip_suffix("}}")?;
-        let parts = Self::top_level_segments(body);
+        let (parts, _unclosed_quote) = Self::top_level_segments(body);
         let mut sparql_indices = Vec::new();
         let mut endpoint_indices = Vec::new();
         for (index, (start, end)) in parts.iter().enumerate().skip(1) {
@@ -179,9 +146,9 @@ impl Template {
         format!("{leading}{}{trailing}", replacement.trim())
     }
 
-    /// Byte ranges of the top-level `|`-separated segments of `body`, using
-    /// the same brace/quote rules as [`Self::new_from_params`].
-    fn top_level_segments(body: &str) -> Vec<(usize, usize)> {
+    /// Byte ranges of the top-level `|`-separated segments of `body`, and the
+    /// quote character still open at the end if the text has an unclosed quote.
+    fn top_level_segments(body: &str) -> (Vec<(usize, usize)>, Option<char>) {
         let mut parts = Vec::new();
         let mut curly_braces: i32 = 0;
         let mut quoted = false;
@@ -209,7 +176,7 @@ impl Template {
             }
         }
         parts.push((start, body.len()));
-        parts
+        (parts, quoted.then_some(quote_char))
     }
 }
 

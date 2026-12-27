@@ -38,9 +38,7 @@ impl Renderer for RendererWikitext {
             // `skip_table` and the `header_template+row_template` mode opt out
             // entirely (they manage their own framing), so skip the fallback
             // for them too.
-            let uses_external_template =
-                list.get_row_template().is_some() && list.header_template().is_some();
-            if !list.skip_table() && !uses_external_template {
+            if !list.skip_table() && !Self::uses_external_template(list) {
                 wt += &self.as_wikitext_section(list, 0).await;
             }
         } else {
@@ -53,13 +51,18 @@ impl Renderer for RendererWikitext {
             let mut shadow_files: Vec<String> = list.shadow_files().iter().cloned().collect();
             shadow_files.sort(); // For prettier, consistent display
             for file in shadow_files {
-                wt += format!("\n# [[:{}:{}|]]", list.local_file_namespace_prefix(), file).as_str();
+                let _ = write!(
+                    wt,
+                    "\n# [[:{}:{}|]]",
+                    list.local_file_namespace_prefix(),
+                    file
+                );
             }
         }
 
         if let Some("ITEMNUMBER") = list.summary().as_deref() {
             let label = list.template_params().summary_label();
-            wt += format!("\n----\n&sum; {} {label}.", list.results().len()).as_str();
+            let _ = write!(wt, "\n----\n&sum; {} {label}.", list.results().len());
         }
 
         // Optional user-supplied class on a wrapper around the complete list
@@ -104,7 +107,7 @@ impl RendererWikitext {
         if !(list.skip_table()
             || list.results().is_empty()
             || list.template_params().wdedit()
-            || list.get_row_template().is_some() && list.header_template().is_some())
+            || Self::uses_external_template(list))
         {
             wt += "|-\n";
         }
@@ -174,6 +177,10 @@ impl RendererWikitext {
     /// complete invocation (`{{My template|class=x}}`) is emitted verbatim, so
     /// callers can pass parameters — including CSS classes — without having to
     /// create a wrapper template.
+    fn uses_external_template(list: &impl RenderContext) -> bool {
+        list.get_row_template().is_some() && list.header_template().is_some()
+    }
+
     fn render_template_value(value: &str) -> String {
         let value = value.trim();
         if value.starts_with("{{") && value.ends_with("}}") {
@@ -243,11 +250,10 @@ impl RendererWikitext {
         if list.skip_table() {
             *wt += &rows.join("\n");
         } else if list.template_params().wdedit() {
-            let x: Vec<String> = section_rows
+            let rendered: String = section_rows
                 .iter()
-                .map(|(_, row)| row)
                 .zip(rows.iter())
-                .map(|(row, rendered)| match &list.header_template() {
+                .map(|((_, row), rendered)| match &list.header_template() {
                     Some(_) => rendered.clone(),
                     None => format!(
                         "\n|- class='wd_{}'\n{}",
@@ -256,7 +262,7 @@ impl RendererWikitext {
                     ),
                 })
                 .collect();
-            *wt += x.join("").trim();
+            *wt += rendered.trim();
         } else {
             *wt += &rows.join("\n|-\n");
         }

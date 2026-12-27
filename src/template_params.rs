@@ -5,7 +5,7 @@ use wikimisc::entity_id::{EntityId, EntityKind, PropertyId};
 
 /// Can `s` name a SPARQL result variable? Excludes entity IDs (`Q…`/`P…`),
 /// which are handled by other branches. Mirrors the check for column specs.
-fn is_variable_name(s: &str) -> bool {
+pub(crate) fn is_variable_name(s: &str) -> bool {
     !s.is_empty()
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && parse_param_id(s, EntityKind::Item).is_none()
@@ -14,6 +14,11 @@ fn is_variable_name(s: &str) -> bool {
 /// Parses an ID of `kind` as written in a template parameter: its prefix
 /// letter in either case, then digits (`P31`, `p31`, `P031`). Returns the
 /// canonical form (`P31`).
+fn parse_variable(s: &str) -> Option<String> {
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_uppercase())
+}
+
 pub(crate) fn parse_param_id(s: &str, kind: EntityKind) -> Option<String> {
     if s.chars().next()?.to_ascii_uppercase() != kind.prefix() {
         return None;
@@ -69,29 +74,18 @@ impl SortMode {
         if s.is_empty() {
             return Self::None;
         }
-        match s.to_uppercase().as_str() {
-            "LABEL" => Self::Label,
-            "FAMILY_NAME" => Self::FamilyName,
-            _ => {
-                if let Some(property) = parse_param_id(s, EntityKind::Property) {
-                    Self::Property(property)
-                } else if let Some(variable) = s.strip_prefix('?') {
-                    Self::variable(variable)
-                } else if is_variable_name(s) {
-                    Self::variable(s)
-                } else {
-                    Self::None
-                }
-            }
-        }
-    }
-
-    fn variable(s: &str) -> Self {
-        let s = s.trim();
-        if s.is_empty() {
-            Self::None
+        if s.eq_ignore_ascii_case("LABEL") {
+            Self::Label
+        } else if s.eq_ignore_ascii_case("FAMILY_NAME") {
+            Self::FamilyName
+        } else if let Some(property) = parse_param_id(s, EntityKind::Property) {
+            Self::Property(property)
+        } else if let Some(variable) = s.strip_prefix('?') {
+            parse_variable(variable).map_or(Self::None, Self::SparqlVariable)
+        } else if is_variable_name(s) {
+            parse_variable(s).map_or(Self::None, Self::SparqlVariable)
         } else {
-            Self::SparqlVariable(s.to_uppercase())
+            Self::None
         }
     }
 
@@ -121,15 +115,10 @@ pub enum SortOrder {
 impl SortOrder {
     #[must_use]
     pub fn new(os: Option<&String>) -> Self {
-        match os {
-            Some(s) => {
-                if s.to_uppercase().trim() == "DESC" {
-                    Self::Descending
-                } else {
-                    Self::Ascending
-                }
-            }
-            None => Self::Ascending,
+        if os.is_some_and(|s| s.trim().eq_ignore_ascii_case("DESC")) {
+            Self::Descending
+        } else {
+            Self::Ascending
         }
     }
 }
@@ -142,15 +131,10 @@ pub enum ReferencesParameter {
 
 impl ReferencesParameter {
     pub fn new(os: Option<&String>) -> Self {
-        match os {
-            Some(s) => {
-                if s.to_uppercase().trim() == "ALL" {
-                    Self::All
-                } else {
-                    Self::None
-                }
-            }
-            None => Self::None,
+        if os.is_some_and(|s| s.trim().eq_ignore_ascii_case("ALL")) {
+            Self::All
+        } else {
+            Self::None
         }
     }
 }
@@ -175,7 +159,7 @@ impl SectionType {
         // pages); a bare variable name (`section=fonction`) works like it does
         // for columns and `sort=` (#28, #79).
         if let Some(variable) = s.strip_prefix('?').or_else(|| s.strip_prefix('@')) {
-            return Self::variable(variable);
+            return parse_variable(variable).map_or(Self::None, Self::SparqlVariable);
         }
         if let Some(property) = parse_param_id(s, EntityKind::Property) {
             return Self::Property(property);
@@ -187,18 +171,9 @@ impl SectionType {
             return Self::Property(property.to_string());
         }
         if is_variable_name(s) {
-            return Self::variable(s);
+            return parse_variable(s).map_or(Self::None, Self::SparqlVariable);
         }
         Self::None
-    }
-
-    fn variable(s: &str) -> Self {
-        let s = s.trim();
-        if s.is_empty() {
-            Self::None
-        } else {
-            Self::SparqlVariable(s.to_uppercase())
-        }
     }
 }
 

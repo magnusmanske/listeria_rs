@@ -34,23 +34,20 @@ impl ResultGenerator {
         let var_index = Self::get_var_index(list)?;
         for row_id in 0..list.sparql_table().len() {
             coop::yield_every(row_id).await;
-            let row = match list.sparql_table().get(row_id) {
-                Some(row) => row,
-                None => {
-                    continue;
-                }
+            let Some(row) = list.sparql_table().get(row_id) else {
+                continue;
             };
-            let v = row.get(var_index).map(|v| v.to_owned());
-            if let Some(Some(SparqlValue::Entity(id))) = v {
-                let mut tmp_table = SparqlTableVec::from_table(list.sparql_table());
-                // SparqlTableVec is the in-memory `Vec`-backed alias whose
-                // `push` impl always returns `Ok(())`; the `?` is here to
-                // honour the fallible signature shared with the disk-spilling
-                // backend (see wikimisc::sparql_table::RowStorage).
-                tmp_table.push(row.clone())?;
-                if let Some(x) = list.ecw().get_result_row(&id, &tmp_table, list).await {
-                    tmp_results.push(x);
-                }
+            let Some(Some(SparqlValue::Entity(id))) = row.get(var_index) else {
+                continue;
+            };
+            let mut tmp_table = SparqlTableVec::from_table(list.sparql_table());
+            // SparqlTableVec is the in-memory `Vec`-backed alias whose
+            // `push` impl always returns `Ok(())`; the `?` is here to
+            // honour the fallible signature shared with the disk-spilling
+            // backend (see wikimisc::sparql_table::RowStorage).
+            tmp_table.push(row.clone())?;
+            if let Some(x) = list.ecw().get_result_row(id, &tmp_table, list).await {
+                tmp_results.push(x);
             }
         }
         Ok(())
@@ -61,8 +58,7 @@ impl ResultGenerator {
         tmp_results: &mut Vec<ResultRow>,
     ) -> Result<()> {
         let var_index = Self::get_var_index(list)?;
-        let sparql_row_ids: Vec<String> =
-            Self::get_ids_from_sparql_rows(list)?.into_iter().collect();
+        let sparql_row_ids = Self::get_ids_from_sparql_rows(list)?;
         let mut id2rows: HashMap<String, Vec<usize>> = HashMap::new();
         for row_id in 0..list.sparql_table().len() {
             if let Some(SparqlValue::Entity(id)) =
@@ -140,7 +136,7 @@ impl ResultGenerator {
     fn get_tmp_rows(
         sparql_table: &SparqlTableVec,
         id2rows: &HashMap<String, Vec<usize>>,
-        id: &String,
+        id: &str,
     ) -> Result<SparqlTableVec> {
         let row_ids = id2rows.get(id).map(|v| v.as_slice()).unwrap_or_default();
         let mut tmp_rows = SparqlTableVec::from_table(sparql_table);
