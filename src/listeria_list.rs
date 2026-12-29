@@ -38,7 +38,7 @@ use wikimisc::wikibase::{
     EntityTrait, SnakDataType, Statement, StatementRank, Value as WikibaseValue,
 };
 
-const AUTODESC_FALLBACK: &str = "FALLBACK";
+pub(crate) const AUTODESC_FALLBACK: &str = "FALLBACK";
 
 /// All mutable per-page state that the processing pipeline reads and writes.
 ///
@@ -829,9 +829,11 @@ impl ListeriaList {
             .collect();
     }
 
-    pub async fn get_autodesc_description(&self, e: &MyEntity) -> Result<String> {
+    /// The AutoDesc description for `e`, or `None` when the list does not use
+    /// AutoDesc (`autodesc=FALLBACK`).
+    pub async fn get_autodesc_description(&self, e: &MyEntity) -> Result<Option<String>> {
         if self.params.autodesc() != Some(AUTODESC_FALLBACK) {
-            return Err(anyhow!("Not used"));
+            return Ok(None);
         }
         // AutoDesc only describes Wikidata items. Wikimedia Commons
         // MediaInfo entities (`M…`), lexemes and properties have no item
@@ -847,7 +849,7 @@ impl ListeriaList {
                     && id == e.id()
                     && *lang == self.language
                 {
-                    return Ok(ret.trim().to_string());
+                    return Ok(Some(ret.trim().to_string()));
                 }
             }
         }
@@ -862,7 +864,7 @@ impl ListeriaList {
         let raw = json["result"]
             .as_str()
             .ok_or_else(|| anyhow!("Not a valid autodesc result"))?;
-        Ok(sanitize_autodesc(raw))
+        Ok(Some(sanitize_autodesc(raw)))
     }
 
     pub async fn load_row_entities(&mut self) -> Result<()> {
@@ -1489,6 +1491,28 @@ mod tests {
             let mut list = ListeriaList::new(template, page_params).unwrap();
             list.process_template().unwrap();
             list
+        }
+
+        #[tokio::test]
+        async fn autodesc_is_not_used_without_the_fallback_parameter() {
+            let list = list_with(cached_config_clone().await, "").await;
+            let json = serde_json::json!({
+                "type": "item",
+                "id": "Q1",
+                "labels": {},
+                "descriptions": {},
+                "aliases": {},
+                "claims": {},
+                "sitelinks": {}
+            });
+            let entity = wikimisc::wikibase::Entity::new_from_json(&json).unwrap();
+            let entity = MyEntity::from(entity);
+            assert!(
+                list.get_autodesc_description(&entity)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
         }
 
         #[tokio::test]

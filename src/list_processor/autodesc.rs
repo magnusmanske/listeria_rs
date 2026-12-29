@@ -1,12 +1,15 @@
 //! AutoDesc description gathering and injection.
 
-use crate::listeria_list::ListeriaList;
+use crate::listeria_list::{AUTODESC_FALLBACK, ListeriaList};
 use crate::result_cell_part::ResultCellPart;
 use anyhow::Result;
 use std::collections::HashMap;
 
 impl super::ListProcessor {
     pub async fn fill_autodesc(list: &mut ListeriaList) -> Result<()> {
+        if list.template_params().autodesc() != Some(AUTODESC_FALLBACK) {
+            return Ok(());
+        }
         // Two-phase: gather descriptions without holding &mut, then write them back.
         let entity_ids = Self::collect_autodesc_entity_ids(list);
         let autodescs = Self::load_and_get_descriptions(list, entity_ids).await?;
@@ -61,13 +64,13 @@ impl super::ListProcessor {
                 continue;
             };
             match list.get_autodesc_description(&entity).await {
-                Ok(desc) => {
+                Ok(Some(desc)) => {
                     autodescs.insert(entity_id, desc);
                 }
-                Err(e) if e.to_string() != "Not used" => {
+                Ok(None) => {}
+                Err(e) => {
                     log::debug!("AutoDesc description for {entity_id}: {e}");
                 }
-                Err(_) => {}
             }
         }
         Ok(autodescs)
