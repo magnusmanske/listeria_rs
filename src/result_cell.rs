@@ -8,7 +8,7 @@ use crate::{
 };
 use futures::future::join_all;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use wikimisc::sparql_table_vec::SparqlTableVec;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

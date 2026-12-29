@@ -3,9 +3,6 @@
 //! This bot processes Wikidata list templates on MediaWiki wikis, executes SPARQL queries,
 //! and renders results as wikitext tables or tabbed data.
 
-#[macro_use]
-extern crate serde_json;
-
 pub mod adaptive_limiter;
 pub mod circuit_breaker;
 pub mod column;

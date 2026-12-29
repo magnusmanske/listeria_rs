@@ -257,6 +257,8 @@ impl ListeriaPage {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use self::configuration::Configuration;
     use crate::listeria_page::ListeriaPage;
     use crate::render_wikitext::RendererWikitext;

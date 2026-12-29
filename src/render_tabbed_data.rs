@@ -3,7 +3,7 @@
 use crate::{coop, listeria_page::ListeriaPage, render_context::RenderContext, renderer::Renderer};
 use anyhow::{Result, anyhow};
 use regex::{Regex, RegexBuilder};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::sync::LazyLock;
 use wikimisc::mediawiki::Api;
 
