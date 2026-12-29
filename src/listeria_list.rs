@@ -815,15 +815,15 @@ impl ListeriaList {
     }
 
     fn label_columns(&mut self) {
-        self.columns = self
-            .columns
-            .iter()
-            .map(|column| {
-                let mut column = column.clone();
+        let columns = std::mem::take(&mut self.columns);
+        let columns: Vec<Column> = columns
+            .into_iter()
+            .map(|mut column| {
                 column.generate_label(self);
                 column
             })
             .collect();
+        self.columns = columns;
     }
 
     /// The AutoDesc description for `e`, or `None` when the list does not use
