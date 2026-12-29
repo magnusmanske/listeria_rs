@@ -4,7 +4,7 @@ use crate::wiki_page_result::{PageStatus, WikiPageResult};
 use anyhow::Result;
 use axum::{Router, extract::State, response::Html, routing::get};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fmt::Write as _,
     net::SocketAddr,
     sync::Arc,
@@ -37,7 +37,7 @@ struct ServerStatistics {
     uptime_seconds: u64,
     last_event: Option<Duration>,
     total_pages: usize,
-    status_counts: HashMap<String, u64>,
+    status_counts: BTreeMap<&'static str, u64>,
 }
 
 impl ServerStatistics {
@@ -50,7 +50,7 @@ impl ServerStatistics {
             uptime_seconds: server_uptime.as_secs() % 60,
             last_event: None,
             total_pages: 0,
-            status_counts: HashMap::new(),
+            status_counts: BTreeMap::new(),
         }
     }
 }
@@ -92,7 +92,7 @@ impl StatusServer {
         html
     }
 
-    fn build_statistics_table(statistics: &HashMap<String, u64>) -> String {
+    fn build_statistics_table(statistics: &BTreeMap<&'static str, u64>) -> String {
         let mut html = String::new();
         html += r#"<div class="card"><div class="card-body"><h5 class="card-title">Page statistics</h5>"#;
         html += "<p class='card-text'><table class='table table-striped'>";
@@ -148,7 +148,7 @@ impl StatusServer {
         for result in snapshot.values() {
             *statistics
                 .status_counts
-                .entry(result.result().to_string())
+                .entry(result.result().as_str())
                 .or_insert(0) += 1;
         }
 
@@ -160,11 +160,12 @@ impl StatusServer {
 
         statistics.total_pages = snapshot.len();
 
-        let problems: Vec<_> = snapshot
+        let mut problems: Vec<_> = snapshot
             .iter()
             .filter(|(_page, result)| result.result() != PageStatus::Ok)
             .map(|(page, result)| (page.clone(), result.clone()))
             .collect();
+        problems.sort_by(|a, b| a.0.cmp(&b.0));
 
         drop(snapshot);
 
@@ -219,7 +220,7 @@ mod tests {
             uptime_seconds: 42,
             last_event: None,
             total_pages: 100,
-            status_counts: HashMap::new(),
+            status_counts: BTreeMap::new(),
         };
         let html = StatusServer::build_status_card(&stats);
         assert!(html.contains("2 days"), "missing days");
@@ -238,7 +239,7 @@ mod tests {
             uptime_seconds: 0,
             last_event: Some(Duration::from_secs(30)),
             total_pages: 0,
-            status_counts: HashMap::new(),
+            status_counts: BTreeMap::new(),
         };
         let html = StatusServer::build_status_card(&stats);
         assert!(html.contains("30 seconds ago"));
@@ -253,7 +254,7 @@ mod tests {
             uptime_seconds: 0,
             last_event: None,
             total_pages: 0,
-            status_counts: HashMap::new(),
+            status_counts: BTreeMap::new(),
         };
         let html = StatusServer::build_status_card(&stats);
         assert!(!html.contains("seconds ago"));
@@ -263,16 +264,16 @@ mod tests {
 
     #[test]
     fn test_build_statistics_table_empty() {
-        let html = StatusServer::build_statistics_table(&HashMap::new());
+        let html = StatusServer::build_statistics_table(&BTreeMap::new());
         assert!(html.contains("Page statistics"));
         assert!(html.contains("<table"));
     }
 
     #[test]
     fn test_build_statistics_table_with_entries() {
-        let mut stats = HashMap::new();
-        stats.insert("OK".to_string(), 42_u64);
-        stats.insert("FAIL".to_string(), 3_u64);
+        let mut stats = BTreeMap::new();
+        stats.insert("OK", 42_u64);
+        stats.insert("FAIL", 3_u64);
         let html = StatusServer::build_statistics_table(&stats);
         assert!(html.contains("OK"));
         assert!(html.contains("42"));
