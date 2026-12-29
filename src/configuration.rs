@@ -513,8 +513,8 @@ impl Configuration {
     }
 
     #[must_use]
-    pub fn query_endpoint(&self) -> Option<String> {
-        self.query_endpoint.clone()
+    pub fn query_endpoint(&self) -> Option<&str> {
+        self.query_endpoint.as_deref()
     }
 
     pub fn sparql_prefix(&self) -> Option<&str> {
@@ -892,23 +892,26 @@ impl Configuration {
             .get(wiki)
             .ok_or_else(|| anyhow!("Cannot find local {template_type} template"))?;
 
-        Ok(template.rsplit(':').next().unwrap_or(template).to_string())
+        Ok(template
+            .rsplit_once(':')
+            .map_or(template.as_str(), |(_, title)| title)
+            .to_string())
     }
 
     pub fn get_local_template_title_start(&self, wiki: &str) -> Result<String> {
         Self::get_local_template_title(&self.template_start_sites, wiki, "start")
     }
 
-    pub fn main_item_prefix(&self) -> String {
-        self.main_item_prefix.clone()
+    pub fn main_item_prefix(&self) -> &str {
+        &self.main_item_prefix
     }
 
-    pub const fn get_max_mw_apis_per_wiki(&self) -> &Option<usize> {
-        &self.max_mw_apis_per_wiki
+    pub const fn get_max_mw_apis_per_wiki(&self) -> Option<usize> {
+        self.max_mw_apis_per_wiki
     }
 
-    pub const fn get_max_mw_apis_total(&self) -> &Option<usize> {
-        &self.max_mw_apis_total
+    pub const fn get_max_mw_apis_total(&self) -> Option<usize> {
+        self.max_mw_apis_total
     }
 
     pub fn get_local_template_title_end(&self, wiki: &str) -> Result<String> {
@@ -936,28 +939,26 @@ impl Configuration {
             .is_none_or(|nsg| nsg.can_edit_namespace(nsid))
     }
 
-    pub fn get_location_template(&self, wiki: &str) -> String {
+    pub fn get_location_template(&self, wiki: &str) -> &str {
         self.location_templates
             .get(wiki)
             .or_else(|| self.location_templates.get("default"))
-            .cloned()
-            .unwrap_or_default()
+            .map_or("", String::as_str)
     }
 
     /// Returns the configured edit summary for the given wiki, falling back to
     /// the `"default"` entry, then to the hard-coded `"Wikidata list updated [V2]"`
     /// (preserves historic behaviour when no map is configured). Codeberg #50.
     #[must_use]
-    pub fn get_edit_summary(&self, wiki: &str) -> String {
+    pub fn get_edit_summary(&self, wiki: &str) -> &str {
         self.edit_summaries
             .get(wiki)
             .or_else(|| self.edit_summaries.get("default"))
-            .cloned()
-            .unwrap_or_else(|| "Wikidata list updated [V2]".to_string())
+            .map_or("Wikidata list updated [V2]", String::as_str)
     }
 
-    pub fn get_template_start_q(&self) -> String {
-        self.template_start_q.clone()
+    pub fn get_template_start_q(&self) -> &str {
+        &self.template_start_q
     }
 
     pub const fn prefer_preferred(&self) -> bool {
@@ -972,7 +973,7 @@ impl Configuration {
         self.default_thumbnail_size.unwrap_or(128)
     }
 
-    pub const fn location_regions(&self) -> &Vec<String> {
+    pub fn location_regions(&self) -> &[String] {
         &self.location_regions
     }
 
@@ -1053,8 +1054,8 @@ impl Configuration {
         self.webserver.as_ref()
     }
 
-    pub fn wiki_page_pattern(&self) -> Option<String> {
-        self.wiki_page_pattern.clone()
+    pub fn wiki_page_pattern(&self) -> Option<&str> {
+        self.wiki_page_pattern.as_deref()
     }
 
     async fn new_from_json_start_end_template_mappings(&mut self, j: &Value) -> Result<()> {

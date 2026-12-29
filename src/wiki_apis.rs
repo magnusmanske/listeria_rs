@@ -94,8 +94,9 @@ impl WikiApis {
         // to the same database.
         let pool = config.pool()?.as_ref().clone();
         let site_matrix = SiteMatrix::new(config.get_default_wbapi()?).await?;
-        let total_semaphore =
-            (*config.get_max_mw_apis_total()).map(|n| Arc::new(Semaphore::new(n)));
+        let total_semaphore = config
+            .get_max_mw_apis_total()
+            .map(|n| Arc::new(Semaphore::new(n)));
         Ok(Self {
             apis: Arc::new(DashMap::new()),
             replica_db: ReplicaDb::new(config.clone()),
@@ -144,8 +145,10 @@ impl WikiApis {
         let inner = once
             .get_or_try_init(|| async {
                 let api = self.create_wiki_api(wiki).await?;
-                let permits =
-                    (*self.config.get_max_mw_apis_per_wiki()).unwrap_or(Semaphore::MAX_PERMITS);
+                let permits = self
+                    .config
+                    .get_max_mw_apis_per_wiki()
+                    .unwrap_or(Semaphore::MAX_PERMITS);
                 info!(target: "lock", "WikiApis::acquire_wiki_api: new wiki {wiki} created");
                 Ok::<WikiInner, anyhow::Error>(WikiInner {
                     api,
@@ -212,14 +215,14 @@ impl WikiApis {
     }
 
     /// Returns the Wikidata item for a given template
-    async fn load_entity_from_id(&self, api: &Arc<Api>, q: String) -> Result<Entity> {
+    async fn load_entity_from_id(&self, api: &Arc<Api>, q: &str) -> Result<Entity> {
         let entity_container = EntityContainer::new();
-        let to_load = vec![q.clone()];
+        let to_load = vec![q.to_string()];
         if let Err(e) = entity_container.load_entities(api, &to_load).await {
             return Err(anyhow!("{q} item not found on Wikidata: {e}"));
         }
         let entity = entity_container
-            .get_entity(&q)
+            .get_entity(q)
             .ok_or_else(|| anyhow!("{q} item not found on Wikidata"))?;
         Ok(entity)
     }

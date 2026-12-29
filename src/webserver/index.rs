@@ -57,7 +57,7 @@ async fn request_update(
         .wikis
         .get_wiki_id(&wiki)
         .await
-        .map_err(|error| wiki_lookup_error(error, &template_q))?;
+        .map_err(|error| wiki_lookup_error(error, template_q))?;
     // Only a page the bot already has a list on can be updated. Without this,
     // anyone could queue any page name, and their junk ended up in the bot's
     // logs as a failed page.

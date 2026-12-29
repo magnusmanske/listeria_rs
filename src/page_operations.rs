@@ -236,7 +236,7 @@ impl PageOperations {
             ("action", "edit"),
             ("title", title),
             ("text", wikitext),
-            ("summary", summary.as_str()),
+            ("summary", summary),
             ("token", token.as_str()),
             ("bot", "1"),
         ]);

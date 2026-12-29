@@ -211,8 +211,8 @@ impl PageParams {
         &self.mw_api
     }
 
-    pub fn wb_api(&self) -> Arc<Api> {
-        self.wb_api.clone()
+    pub const fn wb_api(&self) -> &ApiArc {
+        &self.wb_api
     }
 
     pub fn simulated_text(&self) -> Option<&str> {

@@ -99,7 +99,7 @@ struct QleverCandidate {
 
 impl ListeriaList {
     pub fn new(template: Template, page_params: Arc<PageParams>) -> Result<Self> {
-        let wb_api = page_params.wb_api();
+        let wb_api = Arc::clone(page_params.wb_api());
         let mut template = template;
         template.fix_values();
         let profiler = ProfilingService::new(
@@ -518,7 +518,7 @@ impl ListeriaList {
             && self.page_params.config().is_single_wiki()
             && let Some(url) = self.page_params.config().query_endpoint()
         {
-            sparql_results = sparql_results.with_endpoint(SparqlEndpoint::new(url));
+            sparql_results = sparql_results.with_endpoint(SparqlEndpoint::new(url.to_string()));
         }
 
         // A list on the wikibase's default endpoint is a migration candidate
@@ -1088,7 +1088,7 @@ impl ListeriaList {
         let prefix = if self.is_main_wikibase_wiki() {
             self.page_params.config().main_item_prefix()
         } else {
-            ":d:".to_string()
+            ":d:"
         };
         if entity_id.starts_with(['p', 'P']) {
             return format!("{prefix}Property:{entity_id}");

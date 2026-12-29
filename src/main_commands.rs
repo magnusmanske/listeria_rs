@@ -352,7 +352,7 @@ impl MainCommands {
         let state = AppState {
             pages: Arc::new(RwLock::new(HashMap::new())),
             started: Instant::now(),
-            wiki_page_pattern: self.config.wiki_page_pattern(),
+            wiki_page_pattern: self.config.wiki_page_pattern().map(str::to_owned),
         };
         if let Some(port) = self.config.status_server_port() {
             let state_clone = state.clone();

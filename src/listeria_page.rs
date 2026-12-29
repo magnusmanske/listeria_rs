@@ -37,8 +37,8 @@ impl ListeriaPage {
         self.pagestatus_id = Some(pagestatus_id);
     }
 
-    pub fn config(&self) -> Arc<Configuration> {
-        Arc::clone(self.page_params.config())
+    pub fn config(&self) -> &Configuration {
+        self.page_params.config()
     }
 
     pub fn wiki(&self) -> &str {
@@ -57,8 +57,8 @@ impl ListeriaPage {
         Ok(())
     }
 
-    pub fn page_params(&self) -> Arc<PageParams> {
-        Arc::clone(&self.page_params)
+    pub const fn page_params(&self) -> &Arc<PageParams> {
+        &self.page_params
     }
 
     pub fn language(&self) -> &str {

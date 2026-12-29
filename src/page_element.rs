@@ -62,7 +62,7 @@ impl PageElement {
             } else {
                 Self::extract_text_segment(text, match_end.end(), text.len())?
             },
-            list: match ListeriaList::new(template, page.page_params()) {
+            list: match ListeriaList::new(template, std::sync::Arc::clone(page.page_params())) {
                 Ok(list) => list,
                 Err(e) => {
                     log::warn!(
@@ -119,7 +119,7 @@ impl PageElement {
             template_start: String::new(),
             template_end: String::new(),
             after: String::new(),
-            list: ListeriaList::new(template, page.page_params())?,
+            list: ListeriaList::new(template, std::sync::Arc::clone(page.page_params()))?,
             is_just_text: true,
             wrote_tabbed_data: false,
             migration_applied: false,
