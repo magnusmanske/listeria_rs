@@ -2,7 +2,7 @@
 //!
 //! The generic policy, Landlock ruleset and enforcement live in
 //! [`wikimisc::sandbox`]. This module only derives the tool's
-//! [`Policy`](wikimisc::sandbox::Policy) from the parsed config JSON, the
+//! [`Policy`] from the parsed config JSON, the
 //! subcommand and the environment: the system paths, ports and rules a
 //! Listeria process needs after start-up. Only `src/bin/main.rs` applies it,
 //! before building the Tokio runtime.

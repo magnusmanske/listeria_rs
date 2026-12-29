@@ -173,7 +173,7 @@ impl EntityContainerWrapper {
 
     /// Shares `semaphore` with other pages instead of using this wrapper's
     /// private one, so concurrent entity loads across pages are capped
-    /// process-wide (see [`Configuration::entity_load_semaphore`]).
+    /// process-wide (see [`crate::configuration::Configuration::entity_load_semaphore`]).
     #[must_use]
     pub fn with_shared_semaphore(mut self, semaphore: Arc<Semaphore>) -> Self {
         self.semaphore = semaphore;
@@ -404,7 +404,7 @@ impl EntityContainerWrapper {
     /// a built-in language list → any available label → the entity id.
     ///
     /// Takes an already-resolved entity so callers in synchronous contexts
-    /// (e.g. [`ct_label`]) can avoid the async round-trip.
+    /// (e.g. `ct_label`) can avoid the async round-trip.
     pub fn label_with_fallback_from_entity(
         entity: &MyEntity,
         language: &str,

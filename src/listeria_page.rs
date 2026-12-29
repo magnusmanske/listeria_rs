@@ -32,7 +32,7 @@ impl ListeriaPage {
         })
     }
 
-    /// Sets the queue entry this page came from; see [`Self::record_sparql_server`].
+    /// Sets the queue entry this page came from; see `record_sparql_server`.
     pub const fn set_pagestatus_id(&mut self, pagestatus_id: u64) {
         self.pagestatus_id = Some(pagestatus_id);
     }

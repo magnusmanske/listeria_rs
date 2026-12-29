@@ -286,7 +286,7 @@ impl PageOperations {
     /// Used by the `freq=` template parameter guard so that a fresh page
     /// with edits only from other users does not block the bot's first
     /// run (codeberg #84). The save-time `basetimestamp` guard must keep
-    /// using the unfiltered [`load_revision_timestamp`] — it needs to
+    /// using the unfiltered [`Self::load_revision_timestamp`] — it needs to
     /// detect any concurrent edit, not just the bot's own.
     pub async fn load_last_bot_revision_timestamp(page: &ListeriaPage) -> Option<String> {
         let page_params = page.page_params();

@@ -92,7 +92,7 @@ const DEFAULT_MAXLAG_RETRY_ATTEMPTS: u64 = 15;
 const DEFAULT_MAXLAG_RETRY_DELAY_SEC: u64 = 300;
 
 /// Circuit-breaker key for the Wikidata entity-loading API (`wbgetentities`).
-/// Used by [`EntityContainerWrapper`] so a flapping Wikidata API doesn't keep
+/// Used by [`crate::entity_container_wrapper::EntityContainerWrapper`] so a flapping Wikidata API doesn't keep
 /// hammering through every page's entity load.
 pub const MW_API_ENTITIES_KEY: &str = "wikidata_entities";
 
@@ -736,7 +736,7 @@ impl Configuration {
     /// Maximum number of `wbgetentities` outer batches that may be in flight
     /// concurrently across the whole process. A value of `1` keeps loading
     /// sequential. Clamped to `1` at the call site (see
-    /// [`EntityContainerWrapper::new`]) so a misconfigured `0` cannot deadlock
+    /// [`crate::entity_container_wrapper::EntityContainerWrapper::new`]) so a misconfigured `0` cannot deadlock
     /// the entity-loading semaphore.
     pub const fn max_concurrent_entry_queries(&self) -> usize {
         self.max_concurrent_entry_queries
