@@ -215,16 +215,16 @@ impl PageParams {
         self.wb_api.clone()
     }
 
-    pub const fn simulated_text(&self) -> &Option<String> {
-        &self.simulated_text
+    pub fn simulated_text(&self) -> Option<&str> {
+        self.simulated_text.as_deref()
     }
 
-    pub const fn simulated_sparql_results(&self) -> &Option<String> {
-        &self.simulated_sparql_results
+    pub fn simulated_sparql_results(&self) -> Option<&str> {
+        self.simulated_sparql_results.as_deref()
     }
 
-    pub const fn simulated_autodesc(&self) -> &Option<Vec<String>> {
-        &self.simulated_autodesc
+    pub fn simulated_autodesc(&self) -> Option<&[String]> {
+        self.simulated_autodesc.as_deref()
     }
 
     pub fn set_simulation(
@@ -265,21 +265,18 @@ mod tests {
     async fn test_set_simulation_stores_text() {
         let mut pp = make_page_params().await;
         pp.set_simulation(Some("page text".to_string()), None, None);
-        assert_eq!(pp.simulated_text(), &Some("page text".to_string()));
-        assert_eq!(pp.simulated_sparql_results(), &None);
-        assert_eq!(pp.simulated_autodesc(), &None);
+        assert_eq!(pp.simulated_text(), Some("page text"));
+        assert_eq!(pp.simulated_sparql_results(), None);
+        assert_eq!(pp.simulated_autodesc(), None);
     }
 
     #[tokio::test]
     async fn test_set_simulation_stores_sparql_results() {
         let mut pp = make_page_params().await;
         pp.set_simulation(None, Some("sparql json".to_string()), None);
-        assert_eq!(pp.simulated_text(), &None);
-        assert_eq!(
-            pp.simulated_sparql_results(),
-            &Some("sparql json".to_string())
-        );
-        assert_eq!(pp.simulated_autodesc(), &None);
+        assert_eq!(pp.simulated_text(), None);
+        assert_eq!(pp.simulated_sparql_results(), Some("sparql json"));
+        assert_eq!(pp.simulated_autodesc(), None);
     }
 
     #[tokio::test]
@@ -287,7 +284,7 @@ mod tests {
         let mut pp = make_page_params().await;
         let autodesc = vec!["desc1".to_string(), "desc2".to_string()];
         pp.set_simulation(None, None, Some(autodesc.clone()));
-        assert_eq!(pp.simulated_autodesc(), &Some(autodesc));
+        assert_eq!(pp.simulated_autodesc(), Some(autodesc.as_slice()));
     }
 
     #[tokio::test]
@@ -300,9 +297,9 @@ mod tests {
             Some(autodesc.clone()),
         );
         assert!(pp.simulate());
-        assert_eq!(pp.simulated_text(), &Some("text".to_string()));
-        assert_eq!(pp.simulated_sparql_results(), &Some("sparql".to_string()));
-        assert_eq!(pp.simulated_autodesc(), &Some(autodesc));
+        assert_eq!(pp.simulated_text(), Some("text"));
+        assert_eq!(pp.simulated_sparql_results(), Some("sparql"));
+        assert_eq!(pp.simulated_autodesc(), Some(autodesc.as_slice()));
     }
 
     #[tokio::test]

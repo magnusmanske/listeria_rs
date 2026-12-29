@@ -52,7 +52,7 @@ impl ResultCell {
     }
 
     #[must_use]
-    pub const fn parts(&self) -> &Vec<PartWithReference> {
+    pub fn parts(&self) -> &[PartWithReference] {
         &self.parts
     }
 

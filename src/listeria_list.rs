@@ -183,7 +183,7 @@ impl ListeriaList {
         self.ecw.external_id_url(prop, id)
     }
 
-    pub const fn results(&self) -> &Vec<ResultRow> {
+    pub fn results(&self) -> &[ResultRow] {
         &self.state.results
     }
 
@@ -191,7 +191,7 @@ impl ListeriaList {
         &mut self.state.results
     }
 
-    pub const fn columns(&self) -> &Vec<Column> {
+    pub fn columns(&self) -> &[Column] {
         &self.columns
     }
 
@@ -235,9 +235,9 @@ impl ListeriaList {
         self.page_params.image_center_keyword()
     }
 
-    pub fn get_wiki(&self) -> Option<Wiki> {
+    pub fn get_wiki(&self) -> Option<&Wiki> {
         let wiki = self.page_params.wiki();
-        self.page_params.config().get_wiki(wiki).cloned()
+        self.page_params.config().get_wiki(wiki)
     }
 
     pub fn section_name(&self, id: usize) -> Option<&str> {
@@ -252,7 +252,7 @@ impl ListeriaList {
 
         self.params = TemplateParams::new_from_params(&self.template, self.page_params.config());
         if let Some(s) = self.template.get_value("links") {
-            self.params.set_links(LinksType::new_from_string(&s));
+            self.params.set_links(LinksType::new_from_string(s));
         }
         if let Some(l) = self.template.get_value("language") {
             self.language = l.to_lowercase();
@@ -279,7 +279,7 @@ impl ListeriaList {
     /// to), and those its `label/xx`, `description/xx` and `alias/xx` columns
     /// name, and sitelinks to its wiki and those its sitelink columns name.
     fn entity_projection(&self) -> EntityProjection {
-        let mut labels = vec![self.language.clone(), self.default_language()];
+        let mut labels = vec![self.language.clone(), self.default_language().to_string()];
         let mut descriptions = vec![self.language.clone()];
         let mut aliases = Vec::new();
         let mut sites = vec![self.wiki().to_string()];
@@ -510,7 +510,7 @@ impl ListeriaList {
 
     pub async fn run_query(&mut self) -> Result<()> {
         let sparql = match self.template.get_value("sparql") {
-            Some(s) => s,
+            Some(s) => s.to_string(),
             None => return Err(ListeriaError::MissingSparqlParam.into()),
         };
         let mut sparql_results = self.new_sparql_results()?;
@@ -830,7 +830,7 @@ impl ListeriaList {
     }
 
     pub async fn get_autodesc_description(&self, e: &MyEntity) -> Result<String> {
-        if self.params.autodesc() != Some(AUTODESC_FALLBACK.to_string()) {
+        if self.params.autodesc() != Some(AUTODESC_FALLBACK) {
             return Err(anyhow!("Not used"));
         }
         // AutoDesc only describes Wikidata items. Wikimedia Commons
@@ -840,7 +840,7 @@ impl ListeriaList {
         if parse_param_id(e.id(), EntityKind::Item).is_none() {
             return Err(anyhow!("AutoDesc only applies to items: {}", e.id()));
         }
-        if let Some(autodesc) = &self.page_params.simulated_autodesc() {
+        if let Some(autodesc) = self.page_params.simulated_autodesc() {
             for ad in autodesc {
                 let parts: Vec<&str> = ad.splitn(3, '|').collect();
                 if let [id, lang, ret] = parts.as_slice()
@@ -949,7 +949,7 @@ impl ListeriaList {
         self.ecw.get_entity(entity_id)
     }
 
-    pub const fn get_row_template(&self) -> &Option<String> {
+    pub fn get_row_template(&self) -> Option<&str> {
         self.params.row_template()
     }
 
@@ -1057,15 +1057,15 @@ impl ListeriaList {
         self.page_params.page()
     }
 
-    pub const fn summary(&self) -> &Option<String> {
+    pub fn summary(&self) -> Option<&str> {
         self.params.summary()
     }
 
-    pub const fn header_template(&self) -> &Option<String> {
+    pub fn header_template(&self) -> Option<&str> {
         self.params.header_template()
     }
 
-    pub const fn footer_template(&self) -> &Option<String> {
+    pub fn footer_template(&self) -> Option<&str> {
         self.params.footer_template()
     }
 
@@ -1142,8 +1142,8 @@ impl ListeriaList {
         ret
     }
 
-    pub fn default_language(&self) -> String {
-        self.page_params.config().default_language().to_string()
+    pub fn default_language(&self) -> &str {
+        self.page_params.config().default_language()
     }
 
     pub const fn template_params(&self) -> &TemplateParams {
@@ -1160,7 +1160,7 @@ impl crate::render_context::RenderContext for ListeriaList {
         ListeriaList::language(self)
     }
 
-    fn default_language(&self) -> String {
+    fn default_language(&self) -> &str {
         ListeriaList::default_language(self)
     }
 
@@ -1190,11 +1190,11 @@ impl crate::render_context::RenderContext for ListeriaList {
         ListeriaList::get_links_type(self)
     }
 
-    fn header_template(&self) -> &Option<String> {
+    fn header_template(&self) -> Option<&str> {
         ListeriaList::header_template(self)
     }
 
-    fn footer_template(&self) -> &Option<String> {
+    fn footer_template(&self) -> Option<&str> {
         ListeriaList::footer_template(self)
     }
 
@@ -1222,11 +1222,11 @@ impl crate::render_context::RenderContext for ListeriaList {
         ListeriaList::column(self, colnum)
     }
 
-    fn results(&self) -> &Vec<crate::result_row::ResultRow> {
+    fn results(&self) -> &[crate::result_row::ResultRow] {
         ListeriaList::results(self)
     }
 
-    fn get_wiki(&self) -> Option<crate::wiki::Wiki> {
+    fn get_wiki(&self) -> Option<&crate::wiki::Wiki> {
         ListeriaList::get_wiki(self)
     }
 
@@ -1257,7 +1257,7 @@ impl crate::render_context::RenderContext for ListeriaList {
         ListeriaList::get_filtered_claims(self, entity, property)
     }
 
-    fn columns(&self) -> &Vec<crate::column::Column> {
+    fn columns(&self) -> &[crate::column::Column] {
         ListeriaList::columns(self)
     }
 
@@ -1273,7 +1273,7 @@ impl crate::render_context::RenderContext for ListeriaList {
         ListeriaList::shadow_files(self)
     }
 
-    fn summary(&self) -> &Option<String> {
+    fn summary(&self) -> Option<&str> {
         ListeriaList::summary(self)
     }
 
@@ -1281,7 +1281,7 @@ impl crate::render_context::RenderContext for ListeriaList {
         ListeriaList::skip_table(self)
     }
 
-    fn get_row_template(&self) -> &Option<String> {
+    fn get_row_template(&self) -> Option<&str> {
         ListeriaList::get_row_template(self)
     }
 
@@ -1700,7 +1700,7 @@ mod tests {
                 .with_properties(strings(&["P39", "P18"]))
                 .with_qualifiers(strings(&["P580", "P582"]))
                 .with_references(true)
-                .with_label_languages(strings(&["nl", "ja", &list.default_language()]))
+                .with_label_languages(strings(&["nl", "ja", list.default_language()]))
                 .with_description_languages(strings(&["nl", "fr", "de"]))
                 .with_alias_languages(strings(&["es"]))
                 .with_sites(strings(&[list.wiki(), "frwikisource"]));
@@ -1715,7 +1715,7 @@ mod tests {
             let language = list.language().to_string();
             let expected = EntityProjection::default()
                 .with_properties(strings(&["P31"]))
-                .with_label_languages(strings(&[&language, &list.default_language()]))
+                .with_label_languages(strings(&[&language, list.default_language()]))
                 .with_description_languages(strings(&[&language]))
                 .with_sites(strings(&[list.wiki()]));
             assert_eq!(list.entity_projection(), expected);

@@ -169,7 +169,7 @@ impl ListeriaPage {
         Ok(ret)
     }
 
-    pub const fn elements(&self) -> &Vec<PageElement> {
+    pub fn elements(&self) -> &[PageElement] {
         &self.elements
     }
 

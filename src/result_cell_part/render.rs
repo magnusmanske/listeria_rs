@@ -51,11 +51,13 @@ impl ResultCellPart {
             return entity_id_link;
         };
 
-        let use_language = entity
-            .label_in_locale(list.language())
-            .map_or_else(|| list.default_language(), |_| list.language().to_string());
+        let use_language = if entity.label_in_locale(list.language()).is_some() {
+            list.language()
+        } else {
+            list.default_language()
+        };
 
-        let use_label = list.get_label_with_fallback_lang(id, &use_language).await;
+        let use_label = list.get_label_with_fallback_lang(id, use_language).await;
         let labeled_entity_link = make_link(&use_label, false);
         Self::render_entity_link(list, use_label, id, labeled_entity_link)
     }

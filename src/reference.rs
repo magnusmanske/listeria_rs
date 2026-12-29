@@ -28,7 +28,7 @@ impl Reference {
     pub fn new_from_snaks(snaks: &[Snak], language: &str) -> Option<Self> {
         let mut ret = Self::default();
 
-        for snak in snaks.iter() {
+        for snak in snaks {
             match snak.property() {
                 "P854" => Self::extract_reference_url(snak, &mut ret),
                 "P1476" => Self::extract_title(snak, language, &mut ret),
@@ -46,8 +46,8 @@ impl Reference {
     }
 
     #[must_use]
-    pub const fn stated_in(&self) -> &Option<String> {
-        &self.stated_in
+    pub fn stated_in(&self) -> Option<&str> {
+        self.stated_in.as_deref()
     }
 
     /// Returns true if the reference is empty
@@ -356,13 +356,13 @@ mod tests {
             stated_in: Some("Q42".to_string()),
             ..Default::default()
         };
-        assert_eq!(reference.stated_in(), &Some("Q42".to_string()));
+        assert_eq!(reference.stated_in(), Some("Q42"));
     }
 
     #[test]
     fn test_stated_in_getter_none() {
         let reference = Reference::default();
-        assert_eq!(reference.stated_in(), &None);
+        assert_eq!(reference.stated_in(), None);
     }
 
     // --- extract_reference_url ---

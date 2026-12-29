@@ -45,7 +45,7 @@ impl ResultRow {
         &self.entity_id
     }
 
-    pub const fn cells(&self) -> &Vec<ResultCell> {
+    pub fn cells(&self) -> &[ResultCell] {
         &self.cells
     }
 

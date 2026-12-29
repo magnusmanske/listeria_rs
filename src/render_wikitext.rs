@@ -60,7 +60,7 @@ impl Renderer for RendererWikitext {
             }
         }
 
-        if let Some("ITEMNUMBER") = list.summary().as_deref() {
+        if list.summary() == Some("ITEMNUMBER") {
             let label = list.template_params().summary_label();
             let _ = write!(wt, "\n----\n&sum; {} {label}.", list.results().len());
         }
@@ -129,7 +129,7 @@ impl RendererWikitext {
 
     fn as_wikitext_table_header<C: RenderContext>(list: &C) -> String {
         let mut wt = String::new();
-        match &list.header_template() {
+        match list.header_template() {
             Some(t) => {
                 wt += &Self::render_template_value(t);
                 wt += "\n";
@@ -253,7 +253,7 @@ impl RendererWikitext {
             let rendered: String = section_rows
                 .iter()
                 .zip(rows.iter())
-                .map(|((_, row), rendered)| match &list.header_template() {
+                .map(|((_, row), rendered)| match list.header_template() {
                     Some(_) => rendered.clone(),
                     None => format!(
                         "\n|- class='wd_{}'\n{}",

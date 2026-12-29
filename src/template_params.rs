@@ -66,7 +66,7 @@ impl SortMode {
     /// `Pxxx`, this accepts a SPARQL variable as `?var` or as a bare name
     /// (`sort=start`), matching how columns are written (#79).
     #[must_use]
-    pub fn new(os: Option<&String>) -> Self {
+    pub fn new(os: Option<&str>) -> Self {
         let Some(s) = os else {
             return Self::None;
         };
@@ -92,14 +92,13 @@ impl SortMode {
     /// Parses a comma-separated list of sort keys (`sort=fonction,start`).
     /// Unknown parts are ignored; an empty list means "do not sort".
     #[must_use]
-    pub fn parse_multi(os: Option<&String>) -> Vec<Self> {
+    pub fn parse_multi(os: Option<&str>) -> Vec<Self> {
         let Some(s) = os else {
             return Vec::new();
         };
         s.split(',')
             .filter_map(|part| {
-                let part = part.trim().to_string();
-                let mode = Self::new(Some(&part));
+                let mode = Self::new(Some(part));
                 (!matches!(mode, Self::None)).then_some(mode)
             })
             .collect()
@@ -114,7 +113,7 @@ pub enum SortOrder {
 
 impl SortOrder {
     #[must_use]
-    pub fn new(os: Option<&String>) -> Self {
+    pub fn new(os: Option<&str>) -> Self {
         if os.is_some_and(|s| s.trim().eq_ignore_ascii_case("DESC")) {
             Self::Descending
         } else {
@@ -130,7 +129,7 @@ pub enum ReferencesParameter {
 }
 
 impl ReferencesParameter {
-    pub fn new(os: Option<&String>) -> Self {
+    pub fn new(os: Option<&str>) -> Self {
         if os.is_some_and(|s| s.trim().eq_ignore_ascii_case("ALL")) {
             Self::All
         } else {
@@ -147,7 +146,7 @@ pub enum SectionType {
 }
 
 impl SectionType {
-    pub fn new_from_string_option(s: Option<&String>) -> Self {
+    pub fn new_from_string_option(s: Option<&str>) -> Self {
         let Some(s) = s else {
             return Self::None;
         };
@@ -279,8 +278,10 @@ impl TemplateParams {
     pub fn new_from_params(template: &Template, config: &Configuration) -> Self {
         Self {
             links: LinksType::All,
-            sort: SortMode::parse_multi(template.params().get("sort")),
-            section: SectionType::new_from_string_option(template.params().get("section")),
+            sort: SortMode::parse_multi(template.params().get("sort").map(String::as_str)),
+            section: SectionType::new_from_string_option(
+                template.params().get("section").map(String::as_str),
+            ),
             min_section: Self::parse_min_section(template),
             row_template: template
                 .params()
@@ -303,8 +304,10 @@ impl TemplateParams {
             skip_table: template.params().contains_key("skip_table"),
             one_row_per_item: Self::parse_one_row_per_item(template),
             wdedit: Self::parse_flag_yes(template, "wdedit"),
-            references: ReferencesParameter::new(template.params().get("references")),
-            sort_order: SortOrder::new(template.params().get("sort_order")),
+            references: ReferencesParameter::new(
+                template.params().get("references").map(String::as_str),
+            ),
+            sort_order: SortOrder::new(template.params().get("sort_order").map(String::as_str)),
             wikibase: Self::parse_wikibase(template, config),
             freq: template
                 .params()
@@ -381,8 +384,8 @@ impl TemplateParams {
         self.sparql_endpoint.as_deref()
     }
 
-    pub fn autodesc(&self) -> Option<String> {
-        self.autodesc.clone()
+    pub fn autodesc(&self) -> Option<&str> {
+        self.autodesc.as_deref()
     }
 
     pub const fn one_row_per_item(&self) -> bool {
@@ -417,24 +420,24 @@ impl TemplateParams {
         self.min_section
     }
 
-    pub const fn summary(&self) -> &Option<String> {
-        &self.summary
+    pub fn summary(&self) -> Option<&str> {
+        self.summary.as_deref()
     }
 
     pub fn summary_label(&self) -> &str {
         self.summary_label.as_deref().unwrap_or("items")
     }
 
-    pub const fn row_template(&self) -> &Option<String> {
-        &self.row_template
+    pub fn row_template(&self) -> Option<&str> {
+        self.row_template.as_deref()
     }
 
-    pub const fn header_template(&self) -> &Option<String> {
-        &self.header_template
+    pub fn header_template(&self) -> Option<&str> {
+        self.header_template.as_deref()
     }
 
-    pub const fn footer_template(&self) -> &Option<String> {
-        &self.footer_template
+    pub fn footer_template(&self) -> Option<&str> {
+        self.footer_template.as_deref()
     }
 
     /// Extra classes for the auto-generated table opener, or `None`.
@@ -544,45 +547,36 @@ mod tests {
 
     #[test]
     fn test_sort_mode_new_label() {
-        assert!(matches!(
-            SortMode::new(Some(&"LABEL".to_string())),
-            SortMode::Label
-        ));
-        assert!(matches!(
-            SortMode::new(Some(&"label".to_string())),
-            SortMode::Label
-        ));
-        assert!(matches!(
-            SortMode::new(Some(&"  label  ".to_string())),
-            SortMode::Label
-        ));
+        assert!(matches!(SortMode::new(Some("LABEL")), SortMode::Label));
+        assert!(matches!(SortMode::new(Some("label")), SortMode::Label));
+        assert!(matches!(SortMode::new(Some("  label  ")), SortMode::Label));
     }
 
     #[test]
     fn test_sort_mode_new_family_name() {
         assert!(matches!(
-            SortMode::new(Some(&"FAMILY_NAME".to_string())),
+            SortMode::new(Some("FAMILY_NAME")),
             SortMode::FamilyName
         ));
         assert!(matches!(
-            SortMode::new(Some(&"family_name".to_string())),
+            SortMode::new(Some("family_name")),
             SortMode::FamilyName
         ));
     }
 
     #[test]
     fn test_sort_mode_new_property() {
-        match SortMode::new(Some(&"P31".to_string())) {
+        match SortMode::new(Some("P31")) {
             SortMode::Property(p) => assert_eq!(p, "P31"),
             _ => panic!("Expected Property variant"),
         }
 
-        match SortMode::new(Some(&"p569".to_string())) {
+        match SortMode::new(Some("p569")) {
             SortMode::Property(p) => assert_eq!(p, "P569"),
             _ => panic!("Expected Property variant"),
         }
 
-        match SortMode::new(Some(&"P1".to_string())) {
+        match SortMode::new(Some("P1")) {
             SortMode::Property(p) => assert_eq!(p, "P1"),
             _ => panic!("Expected Property variant"),
         }
@@ -590,12 +584,12 @@ mod tests {
 
     #[test]
     fn test_sort_mode_new_sparql_variable() {
-        match SortMode::new(Some(&"?birthDate".to_string())) {
+        match SortMode::new(Some("?birthDate")) {
             SortMode::SparqlVariable(v) => assert_eq!(v, "BIRTHDATE"),
             _ => panic!("Expected SparqlVariable variant"),
         }
 
-        match SortMode::new(Some(&"?name".to_string())) {
+        match SortMode::new(Some("?name")) {
             SortMode::SparqlVariable(v) => assert_eq!(v, "NAME"),
             _ => panic!("Expected SparqlVariable variant"),
         }
@@ -604,21 +598,15 @@ mod tests {
     #[test]
     fn test_sort_mode_new_none() {
         assert!(matches!(SortMode::new(None), SortMode::None));
-        assert!(matches!(
-            SortMode::new(Some(&String::new())),
-            SortMode::None
-        ));
+        assert!(matches!(SortMode::new(Some("")), SortMode::None));
         // An item ID is neither a property nor a variable name.
-        assert!(matches!(
-            SortMode::new(Some(&"Q42".to_string())),
-            SortMode::None
-        ));
+        assert!(matches!(SortMode::new(Some("Q42")), SortMode::None));
     }
 
     #[test]
     fn test_sort_mode_bare_variable_name() {
         // Issue #79: pages write `sort=fonction,start`, without `?`.
-        match SortMode::new(Some(&"start".to_string())) {
+        match SortMode::new(Some("start")) {
             SortMode::SparqlVariable(v) => assert_eq!(v, "START"),
             _ => panic!("Expected SparqlVariable variant"),
         }
@@ -626,72 +614,54 @@ mod tests {
 
     #[test]
     fn test_sort_mode_parse_multi() {
-        let modes = SortMode::parse_multi(Some(&"fonction,start".to_string()));
+        let modes = SortMode::parse_multi(Some("fonction,start"));
         assert_eq!(modes.len(), 2);
         assert!(matches!(&modes[0], SortMode::SparqlVariable(v) if v == "FONCTION"));
         assert!(matches!(&modes[1], SortMode::SparqlVariable(v) if v == "START"));
 
-        let mixed = SortMode::parse_multi(Some(&"P569,?dob,label,nonsense!".to_string()));
+        let mixed = SortMode::parse_multi(Some("P569,?dob,label,nonsense!"));
         assert_eq!(mixed.len(), 3);
         assert!(matches!(&mixed[0], SortMode::Property(p) if p == "P569"));
         assert!(matches!(&mixed[1], SortMode::SparqlVariable(v) if v == "DOB"));
         assert!(matches!(&mixed[2], SortMode::Label));
 
         assert!(SortMode::parse_multi(None).is_empty());
-        assert!(SortMode::parse_multi(Some(&"  ,  ".to_string())).is_empty());
+        assert!(SortMode::parse_multi(Some("  ,  ")).is_empty());
     }
 
     #[test]
     fn test_sort_order_new() {
-        assert_eq!(
-            SortOrder::new(Some(&"DESC".to_string())),
-            SortOrder::Descending
-        );
-        assert_eq!(
-            SortOrder::new(Some(&"desc".to_string())),
-            SortOrder::Descending
-        );
-        assert_eq!(
-            SortOrder::new(Some(&"  desc  ".to_string())),
-            SortOrder::Descending
-        );
+        assert_eq!(SortOrder::new(Some("DESC")), SortOrder::Descending);
+        assert_eq!(SortOrder::new(Some("desc")), SortOrder::Descending);
+        assert_eq!(SortOrder::new(Some("  desc  ")), SortOrder::Descending);
 
-        assert_eq!(
-            SortOrder::new(Some(&"ASC".to_string())),
-            SortOrder::Ascending
-        );
-        assert_eq!(
-            SortOrder::new(Some(&"asc".to_string())),
-            SortOrder::Ascending
-        );
-        assert_eq!(
-            SortOrder::new(Some(&"anything".to_string())),
-            SortOrder::Ascending
-        );
+        assert_eq!(SortOrder::new(Some("ASC")), SortOrder::Ascending);
+        assert_eq!(SortOrder::new(Some("asc")), SortOrder::Ascending);
+        assert_eq!(SortOrder::new(Some("anything")), SortOrder::Ascending);
         assert_eq!(SortOrder::new(None), SortOrder::Ascending);
     }
 
     #[test]
     fn test_references_parameter_new() {
         assert_eq!(
-            ReferencesParameter::new(Some(&"ALL".to_string())),
+            ReferencesParameter::new(Some("ALL")),
             ReferencesParameter::All
         );
         assert_eq!(
-            ReferencesParameter::new(Some(&"all".to_string())),
+            ReferencesParameter::new(Some("all")),
             ReferencesParameter::All
         );
         assert_eq!(
-            ReferencesParameter::new(Some(&"  all  ".to_string())),
+            ReferencesParameter::new(Some("  all  ")),
             ReferencesParameter::All
         );
 
         assert_eq!(
-            ReferencesParameter::new(Some(&"NONE".to_string())),
+            ReferencesParameter::new(Some("NONE")),
             ReferencesParameter::None
         );
         assert_eq!(
-            ReferencesParameter::new(Some(&"anything".to_string())),
+            ReferencesParameter::new(Some("anything")),
             ReferencesParameter::None
         );
         assert_eq!(ReferencesParameter::new(None), ReferencesParameter::None);
@@ -699,12 +669,12 @@ mod tests {
 
     #[test]
     fn test_section_type_new_property() {
-        match SectionType::new_from_string_option(Some(&"P31".to_string())) {
+        match SectionType::new_from_string_option(Some("P31")) {
             SectionType::Property(p) => assert_eq!(p, "P31"),
             _ => panic!("Expected Property variant"),
         }
 
-        match SectionType::new_from_string_option(Some(&"p569".to_string())) {
+        match SectionType::new_from_string_option(Some("p569")) {
             SectionType::Property(p) => assert_eq!(p, "P569"),
             _ => panic!("Expected Property variant"),
         }
@@ -712,12 +682,12 @@ mod tests {
 
     #[test]
     fn test_section_type_new_property_from_number() {
-        match SectionType::new_from_string_option(Some(&"31".to_string())) {
+        match SectionType::new_from_string_option(Some("31")) {
             SectionType::Property(p) => assert_eq!(p, "P31"),
             _ => panic!("Expected Property variant"),
         }
 
-        match SectionType::new_from_string_option(Some(&"569".to_string())) {
+        match SectionType::new_from_string_option(Some("569")) {
             SectionType::Property(p) => assert_eq!(p, "P569"),
             _ => panic!("Expected Property variant"),
         }
@@ -726,12 +696,12 @@ mod tests {
     #[test]
     fn test_section_type_new_sparql_variable() {
         // `@var` (older pages) and `?var` (documented) both name a variable.
-        match SectionType::new_from_string_option(Some(&"@section".to_string())) {
+        match SectionType::new_from_string_option(Some("@section")) {
             SectionType::SparqlVariable(v) => assert_eq!(v, "SECTION"),
             _ => panic!("Expected SparqlVariable variant"),
         }
 
-        match SectionType::new_from_string_option(Some(&"?city".to_string())) {
+        match SectionType::new_from_string_option(Some("?city")) {
             SectionType::SparqlVariable(v) => assert_eq!(v, "CITY"),
             _ => panic!("Expected SparqlVariable variant"),
         }
@@ -740,7 +710,7 @@ mod tests {
     #[test]
     fn test_section_type_bare_variable_name() {
         // Issue #28: `section=?city` (and bare `section=city`) must work.
-        match SectionType::new_from_string_option(Some(&"fonction".to_string())) {
+        match SectionType::new_from_string_option(Some("fonction")) {
             SectionType::SparqlVariable(v) => assert_eq!(v, "FONCTION"),
             _ => panic!("Expected SparqlVariable variant"),
         }
@@ -753,11 +723,11 @@ mod tests {
             SectionType::None
         ));
         assert!(matches!(
-            SectionType::new_from_string_option(Some(&"not a variable!".to_string())),
+            SectionType::new_from_string_option(Some("not a variable!")),
             SectionType::None
         ));
         assert!(matches!(
-            SectionType::new_from_string_option(Some(&"".to_string())),
+            SectionType::new_from_string_option(Some("")),
             SectionType::None
         ));
     }
@@ -769,13 +739,13 @@ mod tests {
         assert!(params.sort().is_empty());
         assert!(matches!(params.section(), SectionType::None));
         assert_eq!(params.min_section(), 2);
-        assert_eq!(params.row_template(), &None);
-        assert_eq!(params.header_template(), &None);
-        assert_eq!(params.footer_template(), &None);
+        assert_eq!(params.row_template(), None);
+        assert_eq!(params.header_template(), None);
+        assert_eq!(params.footer_template(), None);
         assert!(params.table_class().is_none());
         assert!(params.list_class().is_none());
         assert_eq!(params.autodesc(), None);
-        assert_eq!(params.summary(), &None);
+        assert_eq!(params.summary(), None);
         assert!(!params.skip_table());
         assert!(!params.wdedit());
         assert_eq!(params.references(), &ReferencesParameter::None);
@@ -827,7 +797,7 @@ mod tests {
 
     #[test]
     fn test_section_type_property_with_whitespace() {
-        match SectionType::new_from_string_option(Some(&"  P31  ".to_string())) {
+        match SectionType::new_from_string_option(Some("  P31  ")) {
             SectionType::Property(p) => assert_eq!(p, "P31"),
             _ => panic!("Expected Property variant"),
         }
@@ -835,7 +805,7 @@ mod tests {
 
     #[test]
     fn test_section_type_number_with_whitespace() {
-        match SectionType::new_from_string_option(Some(&"  42  ".to_string())) {
+        match SectionType::new_from_string_option(Some("  42  ")) {
             SectionType::Property(p) => assert_eq!(p, "P42"),
             _ => panic!("Expected Property variant"),
         }
@@ -843,7 +813,7 @@ mod tests {
 
     #[test]
     fn test_sort_mode_large_property_number() {
-        match SortMode::new(Some(&"P99999".to_string())) {
+        match SortMode::new(Some("P99999")) {
             SortMode::Property(p) => assert_eq!(p, "P99999"),
             _ => panic!("Expected Property variant"),
         }
@@ -904,7 +874,7 @@ mod tests {
             .expect("template parses");
         let config = crate::configuration::Configuration::default();
         let params = TemplateParams::new_from_params(&template, &config);
-        assert_eq!(params.footer_template().as_deref(), Some("My footer"));
+        assert_eq!(params.footer_template(), Some("My footer"));
     }
 
     #[test]

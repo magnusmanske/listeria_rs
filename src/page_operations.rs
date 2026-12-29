@@ -145,7 +145,7 @@ impl PageOperations {
         if mode == "wikitext"
             && let Some(t) = page.page_params().simulated_text()
         {
-            return Ok(t.clone());
+            return Ok(t.to_string());
         }
 
         let mut params = crate::api_params(&[("action", "parse"), ("prop", mode)]);
@@ -153,7 +153,7 @@ impl PageOperations {
         match page.page_params().simulated_text() {
             Some(t) => {
                 params.insert("title".to_string(), page.page_params().page().to_string());
-                params.insert("text".to_string(), t.clone());
+                params.insert("text".to_string(), t.to_string());
             }
             None => {
                 params.insert("page".to_string(), page.page_params().page().to_string());

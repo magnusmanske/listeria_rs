@@ -25,8 +25,8 @@ impl PartWithReference {
     }
 
     #[must_use]
-    pub const fn references(&self) -> &Option<Vec<Reference>> {
-        &self.references
+    pub fn references(&self) -> Option<&[Reference]> {
+        self.references.as_deref()
     }
 
     #[must_use]

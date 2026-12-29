@@ -42,11 +42,11 @@ impl Template {
     }
 
     /// Get a template parameter value by key (case-insensitive).
-    pub fn get_value(&self, key: &str) -> Option<String> {
+    pub fn get_value(&self, key: &str) -> Option<&str> {
         self.params
             .iter()
             .find(|(k, _v)| k.eq_ignore_ascii_case(key))
-            .map(|(_k, v)| v.clone())
+            .map(|(_k, v)| v.as_str())
     }
 
     /// Rewrites the full template invocation `text` so that its `sparql=`
@@ -290,16 +290,16 @@ mod tests {
     #[test]
     fn test_get_value_exact_case() {
         let t = Template::new_from_params("sort=P31|links=ALL").unwrap();
-        assert_eq!(t.get_value("sort"), Some("P31".to_string()));
-        assert_eq!(t.get_value("links"), Some("ALL".to_string()));
+        assert_eq!(t.get_value("sort"), Some("P31"));
+        assert_eq!(t.get_value("links"), Some("ALL"));
     }
 
     #[test]
     fn test_get_value_case_insensitive() {
         let t = Template::new_from_params("Sort=P31|LINKS=all").unwrap();
-        assert_eq!(t.get_value("sort"), Some("P31".to_string()));
-        assert_eq!(t.get_value("links"), Some("all".to_string()));
-        assert_eq!(t.get_value("SORT"), Some("P31".to_string()));
+        assert_eq!(t.get_value("sort"), Some("P31"));
+        assert_eq!(t.get_value("links"), Some("all"));
+        assert_eq!(t.get_value("SORT"), Some("P31"));
     }
 
     #[test]
@@ -465,11 +465,8 @@ mod tests {
             .strip_suffix("}}")
             .unwrap();
         let parsed = Template::new_from_params(body).unwrap();
-        assert_eq!(parsed.get_value("sparql").as_deref(), Some("NEW ?x"));
-        assert_eq!(
-            parsed.get_value("sparql_endpoint").as_deref(),
-            Some("qlever")
-        );
-        assert_eq!(parsed.get_value("columns").as_deref(), Some("item"));
+        assert_eq!(parsed.get_value("sparql"), Some("NEW ?x"));
+        assert_eq!(parsed.get_value("sparql_endpoint"), Some("qlever"));
+        assert_eq!(parsed.get_value("columns"), Some("item"));
     }
 }

@@ -34,9 +34,9 @@ impl super::ListProcessor {
         items_to_load: &mut Vec<String>,
     ) {
         if let Some(references) = part.references() {
-            for reference in references.iter() {
+            for reference in references {
                 if let Some(stated_in) = reference.stated_in() {
-                    items_to_load.push(stated_in.clone());
+                    items_to_load.push(stated_in.to_owned());
                 }
             }
         }

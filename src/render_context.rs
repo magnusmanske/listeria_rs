@@ -22,7 +22,7 @@ use wikimisc::wikibase::Statement;
 pub trait RenderContext {
     // ── locale & identity ────────────────────────────────────────────────
     fn language(&self) -> &str;
-    fn default_language(&self) -> String;
+    fn default_language(&self) -> &str;
     fn page_title(&self) -> &str;
     fn wiki(&self) -> &str;
     fn is_main_wikibase_wiki(&self) -> bool;
@@ -38,8 +38,8 @@ pub trait RenderContext {
 
     // ── link / rendering preferences ─────────────────────────────────────
     fn get_links_type(&self) -> &LinksType;
-    fn header_template(&self) -> &Option<String>;
-    fn footer_template(&self) -> &Option<String>;
+    fn header_template(&self) -> Option<&str>;
+    fn footer_template(&self) -> Option<&str>;
     fn template_params(&self) -> &TemplateParams;
     fn get_reference_parameter(&self) -> &ReferencesParameter;
     fn thumbnail_size(&self) -> u64;
@@ -51,10 +51,10 @@ pub trait RenderContext {
 
     // ── column / result access ────────────────────────────────────────────
     fn column(&self, colnum: usize) -> Option<&Column>;
-    fn results(&self) -> &Vec<ResultRow>;
+    fn results(&self) -> &[ResultRow];
 
     // ── wiki info ─────────────────────────────────────────────────────────
-    fn get_wiki(&self) -> Option<Wiki>;
+    fn get_wiki(&self) -> Option<&Wiki>;
     fn get_item_wiki_target(&self, entity_id: &str) -> String;
     fn get_location_template(
         &self,
@@ -70,12 +70,12 @@ pub trait RenderContext {
     fn get_filtered_claims(&self, entity: &MyEntity, property: &str) -> Vec<Statement>;
 
     // ── section / layout access ───────────────────────────────────────────
-    fn columns(&self) -> &Vec<Column>;
+    fn columns(&self) -> &[Column];
     fn get_section_ids(&self) -> Vec<usize>;
     fn shadow_files(&self) -> &HashSet<String>;
-    fn summary(&self) -> &Option<String>;
+    fn summary(&self) -> Option<&str>;
     fn skip_table(&self) -> bool;
-    fn get_row_template(&self) -> &Option<String>;
+    fn get_row_template(&self) -> Option<&str>;
     fn section_name(&self, id: usize) -> Option<&str>;
     /// Whether `page` exists locally as a normal (non-redirect) page. Used by
     /// the red-link rendering path to decide whether a suffixed title is needed.
