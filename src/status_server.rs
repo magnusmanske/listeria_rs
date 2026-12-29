@@ -97,7 +97,7 @@ impl StatusServer {
         html += r#"<div class="card"><div class="card-body"><h5 class="card-title">Page statistics</h5>"#;
         html += "<p class='card-text'><table class='table table-striped'>";
         html += "<thead><tr><th>Status</th><th>Count</th></tr></thead><tbody>";
-        for (status, count) in statistics.iter() {
+        for (status, count) in statistics {
             let _ = write!(html, "<tr><td>{status}</td><td>{count}</td></tr>");
         }
         html += "</tbody></table></p></div></div>";
@@ -154,7 +154,7 @@ impl StatusServer {
 
         statistics.last_event = snapshot
             .values()
-            .filter_map(|result| result.completed())
+            .filter_map(WikiPageResult::completed)
             .map(|l| now.duration_since(l))
             .min();
 
@@ -185,7 +185,7 @@ impl StatusServer {
 
         let address = [0, 0, 0, 0];
         let addr = SocketAddr::from((address, port));
-        log::info!("listening on http://{}", addr);
+        log::info!("listening on http://{addr}");
         let listener = tokio::net::TcpListener::bind(addr).await?;
         axum::serve(listener, app).await?;
         Ok(())
@@ -277,7 +277,7 @@ mod tests {
         assert!(html.contains("OK"));
         assert!(html.contains("42"));
         assert!(html.contains("FAIL"));
-        assert!(html.contains("3"));
+        assert!(html.contains('3'));
     }
 
     // ── build_problems_table ───────────────────────────────────────────────

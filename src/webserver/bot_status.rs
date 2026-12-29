@@ -315,7 +315,7 @@ fn page_view(
         Some(server) => html::link(server, &details.wiki),
         None => escape::html(&details.wiki).into_owned(),
     };
-    let optional = |number: Option<i64>| number.map(|n| n.to_string()).unwrap_or_default();
+    let optional = |number: Option<i64>| number.map_or_default(|n| n.to_string());
     let rows = [
         ("Page", page_link(server, &details.page)),
         ("Wiki", wiki_link),
@@ -335,8 +335,7 @@ fn page_view(
             "Last runtime",
             details
                 .runtime_sec
-                .map(|seconds| format!("{seconds} seconds"))
-                .unwrap_or_default(),
+                .map_or_default(|seconds| format!("{seconds} seconds")),
         ),
         (
             "SPARQL",

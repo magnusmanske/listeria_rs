@@ -399,7 +399,7 @@ impl ColumnType {
         } else {
             let prefix = Self::wiki_id_to_interwiki_prefix(wiki);
             let display = title.replace('_', " ");
-            ResultCellPart::Text(format!("[[:{}:{}|{}]]", prefix, title, display))
+            ResultCellPart::Text(format!("[[:{prefix}:{title}|{display}]]"))
         };
         parts.push(PartWithReference::new(part, None));
     }
@@ -460,7 +460,7 @@ impl ColumnType {
         let label = e
             .label_in_locale(language)
             .or_else(|| e.label_in_locale(list.language()))
-            .map(|s| s.to_string());
+            .map(str::to_string);
         if let Some(s) = label {
             parts.push(PartWithReference::new(ResultCellPart::Text(s), None));
         }

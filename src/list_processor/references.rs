@@ -17,9 +17,9 @@ impl super::ListProcessor {
 
     fn collect_stated_in_items_from_references(list: &ListeriaList) -> Vec<String> {
         let mut items_to_load: Vec<String> = Vec::new();
-        for row in list.results().iter() {
-            for cell in row.cells().iter() {
-                for part_with_reference in cell.parts().iter() {
+        for row in list.results() {
+            for cell in row.cells() {
+                for part_with_reference in cell.parts() {
                     Self::collect_stated_in_from_part(part_with_reference, &mut items_to_load);
                 }
             }

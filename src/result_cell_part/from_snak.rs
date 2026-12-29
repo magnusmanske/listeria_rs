@@ -92,7 +92,7 @@ impl ResultCellPart {
         let (year_str, rest) = if let Some(after_sign) = date_part.strip_prefix('-') {
             // Negative year: find the next '-' after the leading '-'
             let dash = after_sign.find('-')?;
-            (&date_part[..dash + 1], &after_sign[dash + 1..])
+            (&date_part[..=dash], &after_sign[dash + 1..])
         } else {
             let dash = date_part.find('-')?;
             (&date_part[..dash], &date_part[dash + 1..])
@@ -166,7 +166,7 @@ mod tests {
                 assert!((loc.latitude - 51.5074).abs() < 0.0001);
                 assert!((loc.longitude - (-0.1278)).abs() < 0.0001);
             }
-            other => panic!("Expected Location, got {:?}", other),
+            other => panic!("Expected Location, got {other:?}"),
         }
     }
 
@@ -222,7 +222,7 @@ mod tests {
                 assert!((loc.longitude - 2.3522).abs() < 0.0001);
                 assert!(loc.region.is_none());
             }
-            other => panic!("Expected Location, got {:?}", other),
+            other => panic!("Expected Location, got {other:?}"),
         }
     }
 
@@ -314,7 +314,7 @@ mod tests {
                 assert_eq!(s, "1879-03-14");
                 assert_eq!(year, 1879);
             }
-            other => panic!("Expected Time, got {:?}", other),
+            other => panic!("Expected Time, got {other:?}"),
         }
     }
 
@@ -327,7 +327,7 @@ mod tests {
                 assert_eq!(s, "1955-06-08");
                 assert_eq!(year, 1955);
             }
-            other => panic!("Expected Time, got {:?}", other),
+            other => panic!("Expected Time, got {other:?}"),
         }
     }
 
@@ -348,7 +348,7 @@ mod tests {
                 assert_eq!(s, "19th century");
                 assert_eq!(year, 1900);
             }
-            other => panic!("Expected Time, got {:?}", other),
+            other => panic!("Expected Time, got {other:?}"),
         }
     }
 
@@ -361,7 +361,7 @@ mod tests {
                 assert_eq!(s, "20th century");
                 assert_eq!(year, 1901);
             }
-            other => panic!("Expected Time, got {:?}", other),
+            other => panic!("Expected Time, got {other:?}"),
         }
     }
 
@@ -374,7 +374,7 @@ mod tests {
                 assert_eq!(s, "20th century");
                 assert_eq!(year, 2000);
             }
-            other => panic!("Expected Time, got {:?}", other),
+            other => panic!("Expected Time, got {other:?}"),
         }
     }
 
@@ -387,7 +387,7 @@ mod tests {
                 assert_eq!(s, "19th century");
                 assert_eq!(year, 1801);
             }
-            other => panic!("Expected Time, got {:?}", other),
+            other => panic!("Expected Time, got {other:?}"),
         }
     }
 
@@ -400,7 +400,7 @@ mod tests {
                 assert_eq!(s, "18th century");
                 assert_eq!(year, 1800);
             }
-            other => panic!("Expected Time, got {:?}", other),
+            other => panic!("Expected Time, got {other:?}"),
         }
     }
 
@@ -414,7 +414,7 @@ mod tests {
                 assert_eq!(s, "1st century");
                 assert_eq!(year, 33);
             }
-            other => panic!("Expected Time, got {:?}", other),
+            other => panic!("Expected Time, got {other:?}"),
         }
     }
 
@@ -425,7 +425,7 @@ mod tests {
         let part = ResultCellPart::from_snak(&snak);
         match part {
             ResultCellPart::Time(s, _year) => assert_eq!(s, "1900s"),
-            other => panic!("Expected Time, got {:?}", other),
+            other => panic!("Expected Time, got {other:?}"),
         }
     }
 

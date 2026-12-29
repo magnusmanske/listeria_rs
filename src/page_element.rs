@@ -303,10 +303,10 @@ impl PageElement {
             .ok()?;
         let mut pattern_string_start = page.config().pattern_string_start().to_string();
         pattern_string_start.push_str(&start_template.replace(' ', "[ _]"));
-        pattern_string_start.push_str(r#"[^\|]*)"#);
+        pattern_string_start.push_str(r"[^\|]*)");
         let mut pattern_string_end = page.config().pattern_string_end().to_string();
         pattern_string_end.push_str(&end_template.replace(' ', "[ _]"));
-        pattern_string_end.push_str(r#")(\s*\}\})"#);
+        pattern_string_end.push_str(r")(\s*\}\})");
         let seperator_start = Self::separator_regex(&pattern_string_start, "start template")?;
         let seperator_end = Self::separator_regex(&pattern_string_end, "end template")?;
         Some((seperator_start, seperator_end))

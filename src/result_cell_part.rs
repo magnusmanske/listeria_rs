@@ -87,7 +87,7 @@ impl ResultCellPart {
             ResultCellPart::Entity(entity_info) if entity_info.try_localize => {
                 if let Some(ll) = ecw.entity_to_local_link(&entity_info.id, wiki, language) {
                     *self = ll;
-                };
+                }
             }
             ResultCellPart::SnakList(v) => {
                 for part_with_reference in v.iter_mut() {

@@ -124,7 +124,7 @@ fn bench_template_parsing(c: &mut Criterion) {
     });
     group.bench_function("many_params", |b| {
         let input = (0..20)
-            .map(|i| format!("param{}=value{}", i, i))
+            .map(|i| format!("param{i}=value{i}"))
             .collect::<Vec<_>>()
             .join("|");
         b.iter(|| Template::new_from_params(black_box(&input)));

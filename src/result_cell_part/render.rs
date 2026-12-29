@@ -176,7 +176,7 @@ impl ResultCellPart {
             return None;
         }
         let display = title.replace('_', " ");
-        Some(format!("[[:{}:{}|{}]]", lang, title, display))
+        Some(format!("[[:{lang}:{title}|{display}]]"))
     }
 
     fn as_wikitext_text(list: &impl RenderContext, text: &str, colnum: usize) -> String {
@@ -343,9 +343,9 @@ impl ResultCellPart {
                 } else if use_label.contains(':') {
                     // Namespaced labels use the colon prefix to avoid a
                     // category inclusion.
-                    format!("[[:{}|]]", use_label)
+                    format!("[[:{use_label}|]]")
                 } else {
-                    format!("[[{}]]", use_label)
+                    format!("[[{use_label}]]")
                 }
             }
             LinksType::Reasonator => {

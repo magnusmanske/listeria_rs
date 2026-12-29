@@ -145,7 +145,7 @@ impl ListeriaList {
 
     pub fn process_regions_get_entity_ids(&self) -> HashSet<String> {
         let mut entity_ids = HashSet::new();
-        for row in self.results().iter() {
+        for row in self.results() {
             let has_location = row.cells().iter().any(|cell| {
                 cell.parts()
                     .iter()
@@ -241,7 +241,7 @@ impl ListeriaList {
     }
 
     pub fn section_name(&self, id: usize) -> Option<&str> {
-        self.state.section_id_to_name.get(&id).map(|s| s.as_str())
+        self.state.section_id_to_name.get(&id).map(String::as_str)
     }
 
     pub fn process_template(&mut self) -> Result<()> {
@@ -405,21 +405,18 @@ impl ListeriaList {
             }
         }
 
-        result["query"]["pages"]
-            .as_object()
-            .map(|obj| {
-                obj.iter()
-                    .filter_map(|(_k, v)| {
-                        v["title"].as_str().and_then(|title| {
-                            known_titles.contains(title).then(|| {
-                                let page_exists = v["missing"].as_str().is_none();
-                                (title.to_string(), page_exists)
-                            })
+        result["query"]["pages"].as_object().map_or_default(|obj| {
+            obj.iter()
+                .filter_map(|(_k, v)| {
+                    v["title"].as_str().and_then(|title| {
+                        known_titles.contains(title).then(|| {
+                            let page_exists = v["missing"].as_str().is_none();
+                            (title.to_string(), page_exists)
                         })
                     })
-                    .collect()
-            })
-            .unwrap_or_default()
+                })
+                .collect()
+        })
     }
 
     /// Whether `page` exists as a normal (non-redirect) local page. Redirects
@@ -435,7 +432,7 @@ impl ListeriaList {
     /// Formats a coordinate value to at most 6 decimal places, trimming trailing zeros.
     /// 6 decimals gives ~0.1 m precision, which is more than sufficient for geographic display.
     pub fn format_coordinate(val: f64) -> String {
-        let s = format!("{:.6}", val);
+        let s = format!("{val:.6}");
         s.trim_end_matches('0').trim_end_matches('.').to_string()
     }
 
@@ -639,10 +636,10 @@ impl ListeriaList {
         if let Some(name) = config.default_sparql_endpoint_name(&wikibase) {
             return name.to_string();
         }
-        self.effective_sparql_endpoint_url
-            .as_deref()
-            .map(|url| config.sparql_endpoint_label(url))
-            .unwrap_or_else(|| "default".to_string())
+        self.effective_sparql_endpoint_url.as_deref().map_or_else(
+            || "default".to_string(),
+            |url| config.sparql_endpoint_label(url),
+        )
     }
 
     /// The migration to attempt for this list, if any. Sets
@@ -961,7 +958,7 @@ impl ListeriaList {
 
     fn gather_items_for_property(&self, prop: &str) -> Vec<String> {
         let mut entities_to_load = Vec::new();
-        for row in self.state.results.iter() {
+        for row in &self.state.results {
             let Some(entity) = self.ecw.get_entity(row.entity_id()) else {
                 continue;
             };
@@ -1000,7 +997,7 @@ impl ListeriaList {
     async fn gather_and_load_items(&mut self) -> Result<()> {
         // Gather items to load
         let mut entities_to_load: Vec<String> = Vec::new();
-        for row in self.state.results.iter() {
+        for row in &self.state.results {
             for cell in row.cells() {
                 entities_to_load.extend(
                     EntityContainerWrapper::gather_entities_and_external_properties(cell.parts()),
@@ -1045,7 +1042,7 @@ impl ListeriaList {
     }
 
     pub fn get_section_ids(&self) -> Vec<usize> {
-        let mut ret: Vec<usize> = self.state.results.iter().map(|row| row.section()).collect();
+        let mut ret: Vec<usize> = self.state.results.iter().map(ResultRow::section).collect();
         ret.sort_unstable();
         ret.dedup();
         ret

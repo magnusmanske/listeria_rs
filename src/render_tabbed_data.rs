@@ -13,7 +13,7 @@ static RE_TABBED_DATA_MARKER: LazyLock<Regex> = LazyLock::new(|| {
 
 static RE_TEMPLATE_START_WITH_END: LazyLock<Regex> = LazyLock::new(|| {
     RegexBuilder::new(
-        r#"^(.*?)(\{\{[Ww]ikidata[ _]list\b.+)(\{\{[Ww]ikidata[ _]list[ _]end\}\})(.*)"#,
+        r"^(.*?)(\{\{[Ww]ikidata[ _]list\b.+)(\{\{[Ww]ikidata[ _]list[ _]end\}\})(.*)",
     )
     .multi_line(true)
     .dot_matches_new_line(true)
@@ -22,7 +22,7 @@ static RE_TEMPLATE_START_WITH_END: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static RE_TEMPLATE_START_NO_END: LazyLock<Regex> = LazyLock::new(|| {
-    RegexBuilder::new(r#"^(.*?)(\{\{[Ww]ikidata[ _]list\b.+)"#)
+    RegexBuilder::new(r"^(.*?)(\{\{[Ww]ikidata[ _]list\b.+)")
         .multi_line(true)
         .dot_matches_new_line(true)
         .build()

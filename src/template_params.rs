@@ -369,11 +369,10 @@ impl TemplateParams {
     }
 
     fn parse_wikibase(template: &Template, config: &Configuration) -> String {
-        template
-            .params()
-            .get("wikibase")
-            .map(|s| s.trim().to_uppercase())
-            .unwrap_or_else(|| config.get_default_api().to_string())
+        template.params().get("wikibase").map_or_else(
+            || config.get_default_api().to_string(),
+            |s| s.trim().to_uppercase(),
+        )
     }
 
     pub fn wikibase(&self) -> &str {

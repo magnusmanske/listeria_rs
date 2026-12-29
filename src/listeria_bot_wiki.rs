@@ -86,6 +86,6 @@ impl ListeriaBotWiki {
         if let Err(wpr) = listeria_page.update_source_page().await {
             return *wpr;
         }
-        WikiPageResult::new(&self.wiki, page, PageStatus::Ok, "".to_string())
+        WikiPageResult::new(&self.wiki, page, PageStatus::Ok, String::new())
     }
 }

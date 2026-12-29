@@ -673,7 +673,7 @@ impl Configuration {
     fn new_from_json_namespace_blocks(&mut self, j: &Value) -> Result<()> {
         // Namespace blocks on wikis
         if let Some(o) = j["namespace_blocks"].as_object() {
-            for (k, v) in o.iter() {
+            for (k, v) in o {
                 // Check for string value ("*")
                 if let Some(s) = v.as_str() {
                     if s == "*" {
@@ -690,7 +690,7 @@ impl Configuration {
                 if let Some(a) = v.as_array() {
                     let nsids: Vec<i64> = a
                         .iter()
-                        .filter_map(|x| x.as_u64())
+                        .filter_map(serde_json::Value::as_u64)
                         .filter_map(|x| x.try_into().ok())
                         .collect();
                     self.namespace_blocks
@@ -1134,7 +1134,7 @@ impl Configuration {
         }
 
         if let Some(o) = j["apis"].as_object() {
-            for (k, v) in o.iter() {
+            for (k, v) in o {
                 if let (name, Some(url)) = (k.as_str(), v.as_str()) {
                     let mut api = Api::new(url).await?;
                     self.configure_mediawiki_api(&mut api);
@@ -1286,9 +1286,10 @@ impl Configuration {
         let list = j[key].as_array()?;
         Some(
             list.iter()
-                .filter_map(|value| match value.as_str() {
-                    Some(value) => Some(value.to_string()),
-                    None => {
+                .filter_map(|value| {
+                    if let Some(value) = value.as_str() {
+                        Some(value.to_string())
+                    } else {
                         log::warn!("Ignoring non-string entry in {key} config: {value}");
                         None
                     }
@@ -1298,14 +1299,11 @@ impl Configuration {
     }
 
     fn string_map(j: &Value, key: &str) -> HashMap<String, String> {
-        j[key]
-            .as_object()
-            .map(|o| {
-                o.iter()
-                    .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
-                    .collect()
-            })
-            .unwrap_or_default()
+        j[key].as_object().map_or_default(|o| {
+            o.iter()
+                .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
+                .collect()
+        })
     }
 
     /// Reads the optional `telemetry` block. A malformed one only disables
@@ -1323,7 +1321,7 @@ impl Configuration {
     fn new_from_json_misc(&mut self, j: &Value) {
         self.max_mw_apis_total = Self::json_into(&j["max_mw_apis_total"]);
         self.default_api = j["default_api"].as_str().unwrap_or_default().to_string();
-        self.query_endpoint = j["query_endpoint"].as_str().map(|s| s.to_string());
+        self.query_endpoint = j["query_endpoint"].as_str().map(str::to_string);
         self.default_language = j["default_language"]
             .as_str()
             .unwrap_or_default()
@@ -1371,20 +1369,20 @@ impl Configuration {
                 }
             }
         }
-        self.wiki_page_pattern = j["wiki_page_pattern"].as_str().map(|s| s.to_string());
+        self.wiki_page_pattern = j["wiki_page_pattern"].as_str().map(str::to_string);
         self.pattern_string_start = j["pattern_string_start"]
             .as_str()
-            .unwrap_or(r#"\{\{(Wikidata[ _]list[^\|]*|"#)
+            .unwrap_or(r"\{\{(Wikidata[ _]list[^\|]*|")
             .to_string();
         self.pattern_string_end = j["pattern_string_end"]
             .as_str()
-            .unwrap_or(r#"\{\{(Wikidata[ _]list[ _]end|"#)
+            .unwrap_or(r"\{\{(Wikidata[ _]list[ _]end|")
             .to_string();
         self.main_item_prefix = j["main_item_prefix"]
             .as_str()
             .unwrap_or_default()
             .to_string();
-        self.sparql_prefix = j["sparql_prefix"].as_str().map(|s| s.to_string());
+        self.sparql_prefix = j["sparql_prefix"].as_str().map(str::to_string);
         if j["feature_flags"].is_object() {
             self.feature_flags = FeatureFlags::from_json(&j["feature_flags"]);
         }
@@ -2246,7 +2244,7 @@ mod tests {
         assert!(Configuration::default().replica_credentials().is_none());
         let config = Configuration::default().with_replica_credentials(Some(credentials));
         assert_eq!(
-            config.replica_credentials().map(|c| c.user()),
+            config.replica_credentials().map(Credentials::user),
             Some("u12345")
         );
         let debug = format!("{config:?}");

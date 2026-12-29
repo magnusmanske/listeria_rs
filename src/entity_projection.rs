@@ -133,7 +133,7 @@ impl EntityProjection {
 mod tests {
     use super::*;
     use serde_json::json;
-    use wikimisc::wikibase::LocaleString;
+    use wikimisc::wikibase::{LocaleString, Snak};
 
     fn languages(values: &[LocaleString]) -> Vec<&str> {
         values.iter().map(LocaleString::language).collect()
@@ -254,11 +254,7 @@ mod tests {
         let claims = entity.claims();
         assert_eq!(claims.len(), 1);
         assert_eq!(claims[0].property(), "P39");
-        let qualifiers: Vec<&str> = claims[0]
-            .qualifiers()
-            .iter()
-            .map(|q| q.property())
-            .collect();
+        let qualifiers: Vec<&str> = claims[0].qualifiers().iter().map(Snak::property).collect();
         assert_eq!(qualifiers, ["P580"]);
         assert!(claims[0].references().is_empty());
         assert_eq!(claims[0].id().as_deref(), Some("Q1$P39"));

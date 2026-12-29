@@ -83,7 +83,7 @@ impl ResultRow {
 
     /// Remove shadow files from cells
     pub fn remove_shadow_files(&mut self, shadow_files: &HashSet<String>) {
-        for cell in self.cells.iter_mut() {
+        for cell in &mut self.cells {
             cell.parts_mut()
                 .retain(|part_with_reference| match part_with_reference.part() {
                     ResultCellPart::File(file) => !shadow_files.contains(file),
@@ -136,7 +136,7 @@ impl ResultRow {
                 }
                 None => entity.id().clone(),
             },
-            None => "".to_string(),
+            None => String::new(),
         }
     }
 
@@ -180,8 +180,7 @@ impl ResultRow {
             .iter()
             .position(|col| col.obj().field_variable() == Some(variable.as_str()))
             .and_then(|colnum| self.cells.get(colnum))
-            .map(ResultCell::get_sortkey)
-            .unwrap_or_default()
+            .map_or_default(ResultCell::get_sortkey)
     }
 
     /// Get the sortkey from a snak
@@ -204,13 +203,11 @@ impl ResultRow {
                 WikibaseValue::Time(t) => {
                     // Extract the year from the ISO time string for numeric sorting.
                     // Format: +YYYY-MM-DDT... or -YYYY-MM-DDT...
-                    ResultCellPart::time_sort_year(t.time())
-                        .map(|y| y.to_string())
-                        .unwrap_or_default()
+                    ResultCellPart::time_sort_year(t.time()).map_or_default(|y| y.to_string())
                 }
                 WikibaseValue::EntitySchema(v) => v.id().to_owned(),
             },
-            None => "".to_string(),
+            None => String::new(),
         }
     }
 
@@ -286,8 +283,7 @@ impl ResultRow {
 
             let raw = raw_cells
                 .and_then(|raw| raw.get(colnum))
-                .map(|raw| raw.trim())
-                .unwrap_or_default();
+                .map_or_default(|raw| raw.trim());
             if !raw.is_empty() && raw != value {
                 params.push(format!("{}_raw = {}", column.obj().as_key(), raw));
             }

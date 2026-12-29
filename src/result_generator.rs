@@ -22,7 +22,7 @@ impl ResultGenerator {
             Self::generate_results_one_row_per_item(list, &mut tmp_results).await?;
         } else {
             Self::generate_results_multiple_rows_per_item(list, &mut tmp_results).await?;
-        };
+        }
         *list.results_mut() = tmp_results;
         Ok(())
     }
@@ -65,7 +65,7 @@ impl ResultGenerator {
                 list.sparql_table().get_row_col(row_id, var_index)
             {
                 id2rows.entry(id).or_default().push(row_id);
-            };
+            }
         }
         for (index, id) in sparql_row_ids.iter().enumerate() {
             coop::yield_every(index).await;
@@ -142,7 +142,7 @@ impl ResultGenerator {
         id2rows: &HashMap<String, Vec<usize>>,
         id: &str,
     ) -> Result<SparqlTableVec> {
-        let row_ids = id2rows.get(id).map(|v| v.as_slice()).unwrap_or_default();
+        let row_ids = id2rows.get(id).map_or_default(Vec::as_slice);
         let mut tmp_rows = SparqlTableVec::from_table(sparql_table);
         for &row_id in row_ids {
             if let Some(row) = sparql_table.get(row_id) {

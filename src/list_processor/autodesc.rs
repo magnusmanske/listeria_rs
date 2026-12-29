@@ -36,7 +36,7 @@ impl super::ListProcessor {
 
     fn collect_autodesc_entity_ids(list: &ListeriaList) -> Vec<String> {
         let mut entity_ids = Vec::new();
-        for row in list.results().iter() {
+        for row in list.results() {
             for cell in row.cells() {
                 for part_with_reference in cell.parts() {
                     if let ResultCellPart::AutoDesc(ad) = part_with_reference.part() {

@@ -186,7 +186,7 @@ impl PageOperations {
                 status,
                 message,
             )));
-        };
+        }
         match result["parse"][mode]["*"].as_str() {
             Some(ret) => Ok(ret.to_string()),
             None => Err(Self::fail(page, &anyhow!("No parse tree for {mode}"))),
@@ -259,15 +259,12 @@ impl PageOperations {
             || api.post_query_api_json(&params),
         )
         .await?;
-        match j["error"].as_object() {
-            Some(o) => {
-                let msg = o["info"].as_str().unwrap_or("Error while saving");
-                Err(anyhow!("{msg}"))
-            }
-            None => {
-                telemetry::record_edit();
-                Ok(())
-            }
+        if let Some(o) = j["error"].as_object() {
+            let msg = o["info"].as_str().unwrap_or("Error while saving");
+            Err(anyhow!("{msg}"))
+        } else {
+            telemetry::record_edit();
+            Ok(())
         }
     }
 

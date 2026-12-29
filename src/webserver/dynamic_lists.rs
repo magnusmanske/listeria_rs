@@ -279,17 +279,14 @@ fn search_condition(text: &str) -> Option<(String, Vec<mysql_async::Value>)> {
     let mut conditions = vec![];
     let mut params: Vec<mysql_async::Value> = vec![];
     for word in text.split_whitespace() {
-        match RE_ITEM.captures(word) {
-            Some(captures) => {
-                conditions.push("items LIKE ?");
-                params.push(format!("%,{},%", &captures[1]).into());
-            }
-            None => {
-                let pattern = format!("%{}%", escape_like(word));
-                conditions.push("(name LIKE ? OR owner LIKE ?)");
-                params.push(pattern.clone().into());
-                params.push(pattern.into());
-            }
+        if let Some(captures) = RE_ITEM.captures(word) {
+            conditions.push("items LIKE ?");
+            params.push(format!("%,{},%", &captures[1]).into());
+        } else {
+            let pattern = format!("%{}%", escape_like(word));
+            conditions.push("(name LIKE ? OR owner LIKE ?)");
+            params.push(pattern.clone().into());
+            params.push(pattern.into());
         }
     }
     (!conditions.is_empty()).then(|| (conditions.join(" AND "), params))

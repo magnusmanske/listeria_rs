@@ -203,16 +203,16 @@ mod tests {
     #[test]
     fn test_build_valid_section_names_excludes_empty_strings() {
         let names = vec![
-            "".to_string(),
-            "".to_string(),
-            "".to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
             "human".to_string(),
             "human".to_string(),
         ];
         let count = ListProcessor::build_section_count(&names);
         let valid = ListProcessor::build_valid_section_names(count, 1);
         assert_eq!(valid, vec!["human".to_string()]);
-        assert!(!valid.contains(&"".to_string()));
+        assert!(!valid.contains(&String::new()));
     }
 
     #[test]
@@ -277,8 +277,8 @@ mod tests {
     fn test_create_section_mappings_ids_are_unique() {
         let valid = vec!["a".to_string(), "b".to_string(), "c".to_string()];
         let (name2id, _id2name, _misc_id) = ListProcessor::create_section_mappings(valid, "Misc");
-        let mut ids: Vec<usize> = name2id.values().cloned().collect();
-        ids.sort();
+        let mut ids: Vec<usize> = name2id.values().copied().collect();
+        ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), name2id.len());
     }
@@ -502,7 +502,7 @@ mod tests {
         .await
         .unwrap();
 
-        let ids: Vec<&str> = results.iter().map(|r| r.entity_id()).collect();
+        let ids: Vec<&str> = results.iter().map(ResultRow::entity_id).collect();
         assert_eq!(ids, vec!["Q1", "Q2", "Q3"]);
     }
 
@@ -548,7 +548,7 @@ mod tests {
         .await
         .unwrap();
 
-        let ids: Vec<&str> = results.iter().map(|r| r.entity_id()).collect();
+        let ids: Vec<&str> = results.iter().map(ResultRow::entity_id).collect();
         assert_eq!(ids, vec!["Q3", "Q2", "Q1"]);
     }
 
@@ -560,7 +560,7 @@ mod tests {
 
         let rows: Vec<ResultRow> = vec![];
         let mut ids: Vec<String> = Vec::new();
-        for row in rows.iter() {
+        for row in &rows {
             row.cells().iter().for_each(|cell| {
                 cell.parts().iter().for_each(|part| {
                     if let crate::result_cell_part::ResultCellPart::Entity(entity_info) =
@@ -625,7 +625,7 @@ mod tests {
         ListProcessor::assign_row_section_ids(&mut list, &section_names, &name2id, misc_id)
             .unwrap();
 
-        for row in list.results().iter() {
+        for row in list.results() {
             assert!(
                 list.section_name(row.section()).is_some(),
                 "row {} has section {} with no name",
@@ -683,7 +683,7 @@ mod tests {
         assert_eq!(list.results()[1].section(), misc_id);
         assert_eq!(list.results()[2].section(), misc_id);
 
-        for row in list.results().iter() {
+        for row in list.results() {
             assert!(
                 list.section_name(row.section()).is_some(),
                 "row {} has section {} with no name",
@@ -748,7 +748,7 @@ mod tests {
         let mut section_names: Vec<String> = Vec::with_capacity(num_rows);
         for i in 0..num_rows {
             if i < 22 {
-                section_names.push("".to_string());
+                section_names.push(String::new());
             } else {
                 section_names.push("Atari".to_string());
             }
@@ -758,7 +758,7 @@ mod tests {
         let valid_section_names = ListProcessor::build_valid_section_names(section_count, 2);
 
         assert!(
-            !valid_section_names.contains(&"".to_string()),
+            !valid_section_names.contains(&String::new()),
             "empty string should not be a valid section name"
         );
         assert!(valid_section_names.contains(&"Atari".to_string()));
@@ -774,8 +774,7 @@ mod tests {
             assert_eq!(
                 list.results()[i].section(),
                 misc_id,
-                "row {} should be in Misc",
-                i
+                "row {i} should be in Misc"
             );
         }
 
@@ -784,8 +783,7 @@ mod tests {
             assert_eq!(
                 section_name,
                 Some("Atari"),
-                "row {} should be in section 'Atari'",
-                i
+                "row {i} should be in section 'Atari'"
             );
         }
 
@@ -950,7 +948,7 @@ mod tests {
                     Some("Q42_2".to_string())
                 );
             }
-            other => panic!("Expected SnakList, got {:?}", other),
+            other => panic!("Expected SnakList, got {other:?}"),
         }
     }
 

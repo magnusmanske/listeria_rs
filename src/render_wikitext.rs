@@ -544,7 +544,7 @@ mod tests {
         let long_title = "A".repeat(100);
         assert_eq!(
             RendererWikitext::render_header(&long_title),
-            format!("\n\n\n== {} ==\n", long_title)
+            format!("\n\n\n== {long_title} ==\n")
         );
     }
 

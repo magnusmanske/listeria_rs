@@ -56,7 +56,7 @@ use wikimisc::wikibase::EntityTrait;
 use wikimisc::wikibase::Value;
 use wikimisc::wikibase::entity_container::EntityContainer;
 use wikimisc::wikibase::snak::SnakDataType;
-use wikimisc::wikibase::{Statement, StatementRank};
+use wikimisc::wikibase::{LocaleString, Statement, StatementRank};
 
 /// Maximum number of ids to hand to a single upstream `load_entities` call,
 /// which fetches them with one `wbgetentities` request (the upstream would
@@ -323,7 +323,7 @@ impl EntityContainerWrapper {
         let new_ids: Vec<String> = original_ids
             .iter()
             .filter(|id| !self.entities.contains_key(*id))
-            .map(|id| id.to_owned())
+            .cloned()
             .collect();
         run_blocking(move || Self::unique_shuffle_entity_ids(&new_ids)).await
     }
@@ -390,7 +390,7 @@ impl EntityContainerWrapper {
     }
 
     pub fn get_local_entity_label(&self, entity: &MyEntity, language: &str) -> Option<String> {
-        entity.label_in_locale(language).map(|s| s.to_string())
+        entity.label_in_locale(language).map(str::to_string)
     }
 
     pub fn get_entity_label_with_fallback(&self, entity_id: &str, language: &str) -> String {
@@ -412,7 +412,7 @@ impl EntityContainerWrapper {
     ) -> String {
         labels::label_in(&entity.0, &[language])
             .or_else(|| labels::label_in(&entity.0, &LABEL_FALLBACK_LANGUAGES))
-            .or_else(|| entity.labels().first().map(|label| label.value()))
+            .or_else(|| entity.labels().first().map(LocaleString::value))
             .unwrap_or(entity_id)
             .to_string()
     }
@@ -535,7 +535,7 @@ impl EntityContainerWrapper {
     pub fn get_datatype_for_property(&self, prop: &str) -> SnakDataType {
         self.get_entity(prop)
             .and_then(|entity| match &entity.0 {
-                Entity::Property(p) => p.datatype().as_ref().cloned(),
+                Entity::Property(p) => *p.datatype(),
                 _ => None,
             })
             .unwrap_or(SnakDataType::String)
@@ -593,7 +593,7 @@ mod tests {
             .unwrap();
         let ids: Vec<String> = ["Q1", "Q2", "Q3", "Q4", "Q5"]
             .iter()
-            .map(|s| s.to_string())
+            .map(ToString::to_string)
             .collect();
         ecw.load_entities(&api, &ids).await.unwrap();
 
@@ -890,7 +890,7 @@ mod tests {
         ecw.store_entity_chunk(&["Q1000003".to_string()], &mut container_with(&[item]));
         let entity = ecw.get_entity("Q1000003").unwrap();
         // "ar" is the first label, "nl" a fallback language, "ja" was asked for.
-        let languages: Vec<&str> = entity.labels().iter().map(|l| l.language()).collect();
+        let languages: Vec<&str> = entity.labels().iter().map(LocaleString::language).collect();
         assert_eq!(languages, ["ar", "ja", "nl"]);
         assert_eq!(
             EntityContainerWrapper::label_with_fallback_from_entity(&entity, "en", "Q1000003"),

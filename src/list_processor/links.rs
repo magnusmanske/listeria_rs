@@ -4,6 +4,7 @@ use crate::coop::ITEMS_PER_YIELD;
 use crate::listeria_list::ListeriaList;
 use crate::result_cell::ResultCell;
 use crate::result_cell_part::{LinkTarget, ResultCellPart};
+use crate::result_row::ResultRow;
 use crate::template_params::LinksType;
 use anyhow::Result;
 use futures::StreamExt;
@@ -43,7 +44,7 @@ impl super::ListProcessor {
         }
         let keep_flags = Self::find_keep_flags(list).await;
         Self::set_keep_flags(list, keep_flags);
-        list.results_mut().retain(|r| r.keep());
+        list.results_mut().retain(ResultRow::keep);
         Ok(())
     }
 
@@ -73,7 +74,7 @@ impl super::ListProcessor {
 
     fn collect_entity_ids_from_results(list: &ListeriaList) -> Vec<String> {
         let mut ids = Vec::new();
-        for row in list.results().iter() {
+        for row in list.results() {
             row.cells().iter().for_each(|cell| {
                 cell.parts().iter().for_each(|part| {
                     if let ResultCellPart::Entity(entity_info) = part.part()

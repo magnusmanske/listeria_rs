@@ -306,11 +306,10 @@ pub fn sent_sparql_query(request: &wiremock::Request) -> String {
     String::from_utf8_lossy(&request.body)
         .split('&')
         .find_map(|pair| pair.strip_prefix("query="))
-        .map(|value| {
+        .map_or_default(|value| {
             // `+` is a space in form encoding; a literal `+` arrives as `%2B`.
             percent_encoding::percent_decode_str(&value.replace('+', " "))
                 .decode_utf8_lossy()
                 .into_owned()
         })
-        .unwrap_or_default()
 }

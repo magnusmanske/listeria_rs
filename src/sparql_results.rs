@@ -125,7 +125,7 @@ impl SparqlResults {
 
         let sparql = self.adapted_to(endpoint.url(), sparql);
         let sparql = match config.sparql_prefix() {
-            Some(prefix) => format!("{}\n{}", prefix, sparql),
+            Some(prefix) => format!("{prefix}\n{sparql}"),
             None => sparql.into_owned(),
         };
         // The client adds the endpoint's own prefixes, if it has any.
@@ -756,7 +756,7 @@ mod tests {
         let page_params = page_params_with(config).await;
         let mut sparql_results = SparqlResults::new(page_params, "wikidata")
             .with_endpoint(endpoint)
-            .with_used_variables(used.iter().map(|v| v.to_string()));
+            .with_used_variables(used.iter().map(ToString::to_string));
         sparql_results.run_query(query.to_string()).await.unwrap();
         sent_sparql_query(&server.received_requests().await.unwrap()[0])
     }

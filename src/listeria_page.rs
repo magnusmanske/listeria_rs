@@ -177,7 +177,7 @@ impl ListeriaPage {
         self.elements
             .iter()
             .filter(|e| !e.is_just_text())
-            .map(|e| e.freq())
+            .map(PageElement::freq)
             .max()
             .unwrap_or(0)
     }

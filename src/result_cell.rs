@@ -84,7 +84,7 @@ impl ResultCell {
         colnum: usize,
     ) -> Value {
         let mut ret = Vec::with_capacity(self.parts.len());
-        for part_with_reference in self.parts.iter() {
+        for part_with_reference in &self.parts {
             ret.push(
                 part_with_reference
                     .part()

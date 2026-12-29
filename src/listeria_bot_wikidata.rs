@@ -99,24 +99,21 @@ impl ListeriaBot for ListeriaBotWikidata {
         // we want the dispatcher to leave them alone.
         const IGNORE_STATUS: &str = "'RUNNING','DELETED','TRANSLATION','DEFERRED'";
 
-        let page = match self
+        let page = if let Some(page) = self
             .pagestatus
             .find_priority_page(&ids, IGNORE_STATUS)
             .await?
         {
-            Some(page) => {
-                info!(target: "lock", "Found a priority page: {:?}", page);
-                page
-            }
-            None => {
-                let page = self
-                    .pagestatus
-                    .find_oldest_page(&ids, IGNORE_STATUS)
-                    .await?
-                    .ok_or_else(|| anyhow!("prepare_next_single_page: no page available"))?;
-                info!(target: "lock", "Found a page: {:?}", page);
-                page
-            }
+            info!(target: "lock", "Found a priority page: {page:?}");
+            page
+        } else {
+            let page = self
+                .pagestatus
+                .find_oldest_page(&ids, IGNORE_STATUS)
+                .await?
+                .ok_or_else(|| anyhow!("prepare_next_single_page: no page available"))?;
+            info!(target: "lock", "Found a page: {page:?}");
+            page
         };
         self.pagestatus
             .update_page_status(page.title(), page.wiki(), PageStatus::Running, "PREPARING")

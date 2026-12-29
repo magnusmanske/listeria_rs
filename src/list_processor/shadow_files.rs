@@ -143,7 +143,7 @@ impl super::ListProcessor {
 
     fn get_files_to_check(list: &ListeriaList) -> Vec<String> {
         let mut files_to_check = Vec::new();
-        for row in list.results().iter() {
+        for row in list.results() {
             for cell in row.cells() {
                 for part in cell.parts() {
                     if let ResultCellPart::File(file) = part.part() {

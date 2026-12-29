@@ -179,7 +179,7 @@ mod tests {
 
         assert_eq!(decoded.id(), "Q42");
         assert_eq!(
-            decoded.label_in_locale("en").map(|s| s.to_string()),
+            decoded.label_in_locale("en").map(str::to_string),
             Some("Douglas Adams".to_string())
         );
         assert_eq!(decoded.claims_with_property("P31").len(), 1);
