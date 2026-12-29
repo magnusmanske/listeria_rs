@@ -136,7 +136,7 @@ impl PageElement {
         String::new()
     }
 
-    pub async fn new_inside(&mut self) -> Result<String> {
+    pub async fn new_inside(&self) -> Result<String> {
         if self.is_just_text {
             return Ok(String::new());
         }
@@ -144,7 +144,7 @@ impl PageElement {
         renderer.render(&self.list).await
     }
 
-    pub async fn as_wikitext(&mut self) -> Result<String> {
+    pub async fn as_wikitext(&self) -> Result<String> {
         if self.is_just_text {
             return Ok(self.before.clone());
         }

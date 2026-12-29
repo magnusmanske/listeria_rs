@@ -159,9 +159,9 @@ impl ListeriaPage {
         PageOperations::load_page_as(self, mode).await
     }
 
-    pub async fn as_wikitext(&mut self) -> Result<Vec<String>> {
+    pub async fn as_wikitext(&self) -> Result<Vec<String>> {
         let mut ret: Vec<String> = Vec::with_capacity(self.elements.len());
-        for element in &mut self.elements {
+        for element in &self.elements {
             if !element.is_just_text() {
                 ret.push(element.new_inside().await?);
             }

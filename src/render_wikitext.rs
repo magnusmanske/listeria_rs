@@ -85,10 +85,7 @@ impl Renderer for RendererWikitext {
     ) -> Result<Option<String>> {
         let mut new_wikitext = String::new();
         for element in page.elements() {
-            let mut element = element.clone();
-            if let Ok(s) = element.as_wikitext().await {
-                new_wikitext += &s;
-            }
+            new_wikitext += &element.as_wikitext().await?;
         }
         Ok(Some(new_wikitext))
     }
