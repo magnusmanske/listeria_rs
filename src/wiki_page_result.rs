@@ -4,6 +4,7 @@ use crate::listeria_error::ListeriaError;
 use std::fmt;
 use std::str::FromStr;
 use std::time::{Duration, Instant};
+use thiserror::Error;
 
 /// A page's status in the queue and in monitoring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -68,15 +69,20 @@ impl fmt::Display for PageStatus {
     }
 }
 
+/// Returned when a string does not name a known [`PageStatus`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("unknown page status: {0}")]
+pub struct UnknownPageStatus(String);
+
 impl FromStr for PageStatus {
-    type Err = String;
+    type Err = UnknownPageStatus;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::ALL
             .iter()
             .copied()
             .find(|status| status.as_str().eq_ignore_ascii_case(s))
-            .ok_or_else(|| format!("Unknown page status: {s}"))
+            .ok_or_else(|| UnknownPageStatus(s.to_string()))
     }
 }
 
@@ -495,7 +501,8 @@ mod tests {
             assert_eq!(status.to_string(), status.as_str());
         }
         assert_eq!("ok".parse::<PageStatus>().unwrap(), PageStatus::Ok);
-        assert!("UNKNOWN".parse::<PageStatus>().is_err());
+        let error = "UNKNOWN".parse::<PageStatus>().unwrap_err();
+        assert_eq!(error.to_string(), "unknown page status: UNKNOWN");
     }
 
     #[test]

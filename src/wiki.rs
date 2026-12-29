@@ -1,22 +1,37 @@
 //! Wiki configuration and database operations.
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
+use std::str::FromStr;
+use thiserror::Error;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WikiStatus {
     Active,
     Ignored,
     Blocked,
 }
 
+/// Returned when a string does not name a known [`WikiStatus`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("unknown wiki status: {0}")]
+pub struct UnknownWikiStatus(String);
+
+impl FromStr for WikiStatus {
+    type Err = UnknownWikiStatus;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "active" => Ok(Self::Active),
+            "ignored" => Ok(Self::Ignored),
+            "blocked" => Ok(Self::Blocked),
+            _ => Err(UnknownWikiStatus(s.to_string())),
+        }
+    }
+}
+
 impl WikiStatus {
     pub fn new_from_str(s: &str) -> Result<Self> {
-        match s.to_lowercase().as_str() {
-            "active" => Ok(WikiStatus::Active),
-            "ignored" => Ok(WikiStatus::Ignored),
-            "blocked" => Ok(WikiStatus::Blocked),
-            _ => Err(anyhow!("Unknown WikiStatus: {}", s)),
-        }
+        Ok(s.parse()?)
     }
 }
 
@@ -100,7 +115,8 @@ mod tests {
             WikiStatus::new_from_str("blocked").unwrap(),
             WikiStatus::Blocked
         );
-        assert!(WikiStatus::new_from_str("foo").is_err());
+        let error = WikiStatus::new_from_str("foo").unwrap_err();
+        assert_eq!(error.to_string(), "unknown wiki status: foo");
     }
 
     #[test]
