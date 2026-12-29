@@ -1083,7 +1083,7 @@ impl ListeriaList {
     pub fn is_main_wikibase_wiki(&self) -> bool {
         let config = self.page_params.config();
         config.is_single_wiki()
-            || self.page_params.wiki() == format!("{}wiki", config.get_default_api())
+            || self.page_params.wiki().strip_suffix("wiki") == Some(config.get_default_api())
     }
 
     pub fn get_item_wiki_target(&self, entity_id: &str) -> String {

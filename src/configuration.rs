@@ -34,6 +34,30 @@ use wikimisc::wikibase::entity_container::EntityContainer;
 /// Default for `max_sparql_response_mb`.
 const DEFAULT_MAX_SPARQL_RESPONSE_MB: u64 = 50;
 
+/// Default for `max_sparql_simultaneous`.
+const DEFAULT_MAX_SPARQL_SIMULTANEOUS: u64 = 10;
+
+/// Default for `max_local_cached_entities`.
+const DEFAULT_MAX_LOCAL_CACHED_ENTITIES: usize = 5000;
+
+/// Default for `max_concurrent_entry_queries`.
+const DEFAULT_MAX_CONCURRENT_ENTRY_QUERIES: usize = 5;
+
+/// Default for `api_timeout`, in seconds.
+const DEFAULT_API_TIMEOUT_SEC: u64 = 360;
+
+/// Default for `page_timeout_sec`.
+const DEFAULT_PAGE_TIMEOUT_SEC: u64 = 600;
+
+/// Default for `db_query_timeout_sec`.
+const DEFAULT_DB_QUERY_TIMEOUT_SEC: u64 = 30;
+
+/// Default for `max_threads`.
+const DEFAULT_MAX_THREADS: usize = 8;
+
+/// Default for `default_thumbnail_size`, in pixels.
+const DEFAULT_THUMBNAIL_SIZE: u64 = 128;
+
 /// Default for `max_list_items`.
 ///
 /// The bot job runs with a 1 GiB memory limit (see `restart.sh`), and a loaded
@@ -739,7 +763,7 @@ impl Configuration {
         self.sparql_limiters
             .entry(endpoint.to_owned())
             .or_insert_with(|| {
-                let initial = self.max_sparql_simultaneous as usize;
+                let initial = usize::try_from(self.max_sparql_simultaneous).unwrap_or(usize::MAX);
                 let max = self
                     .sparql_endpoint_settings
                     .get(endpoint)
@@ -970,7 +994,8 @@ impl Configuration {
     }
 
     pub fn default_thumbnail_size(&self) -> u64 {
-        self.default_thumbnail_size.unwrap_or(128)
+        self.default_thumbnail_size
+            .unwrap_or(DEFAULT_THUMBNAIL_SIZE)
     }
 
     pub fn location_regions(&self) -> &[String] {
@@ -1304,7 +1329,9 @@ impl Configuration {
             .unwrap_or_default()
             .to_string();
         self.prefer_preferred = j["prefer_preferred"].as_bool().unwrap_or_default();
-        self.max_sparql_simultaneous = j["max_sparql_simultaneous"].as_u64().unwrap_or(10);
+        self.max_sparql_simultaneous = j["max_sparql_simultaneous"]
+            .as_u64()
+            .unwrap_or(DEFAULT_MAX_SPARQL_SIMULTANEOUS);
         self.max_sparql_response_mb = j["max_sparql_response_mb"]
             .as_u64()
             .unwrap_or(DEFAULT_MAX_SPARQL_RESPONSE_MB);
@@ -1313,22 +1340,26 @@ impl Configuration {
         self.max_list_cells =
             Self::json_into(&j["max_list_cells"]).unwrap_or(DEFAULT_MAX_LIST_CELLS);
         self.default_thumbnail_size = j["default_thumbnail_size"].as_u64();
-        self.max_local_cached_entities =
-            Self::json_into(&j["max_local_cached_entities"]).unwrap_or(5000);
-        self.max_concurrent_entry_queries =
-            Self::json_into(&j["max_concurrent_entry_queries"]).unwrap_or(5);
-        self.api_timeout = j["api_timeout"].as_u64().unwrap_or(360);
+        self.max_local_cached_entities = Self::json_into(&j["max_local_cached_entities"])
+            .unwrap_or(DEFAULT_MAX_LOCAL_CACHED_ENTITIES);
+        self.max_concurrent_entry_queries = Self::json_into(&j["max_concurrent_entry_queries"])
+            .unwrap_or(DEFAULT_MAX_CONCURRENT_ENTRY_QUERIES);
+        self.api_timeout = j["api_timeout"].as_u64().unwrap_or(DEFAULT_API_TIMEOUT_SEC);
         self.maxlag_retry_attempts = j["maxlag_retry_attempts"]
             .as_u64()
             .unwrap_or(DEFAULT_MAXLAG_RETRY_ATTEMPTS);
         self.maxlag_retry_delay_sec = j["maxlag_retry_delay_sec"]
             .as_u64()
             .unwrap_or(DEFAULT_MAXLAG_RETRY_DELAY_SEC);
-        self.page_timeout_sec = j["page_timeout_sec"].as_u64().unwrap_or(600);
-        self.db_query_timeout_sec = j["db_query_timeout_sec"].as_u64().unwrap_or(30);
+        self.page_timeout_sec = j["page_timeout_sec"]
+            .as_u64()
+            .unwrap_or(DEFAULT_PAGE_TIMEOUT_SEC);
+        self.db_query_timeout_sec = j["db_query_timeout_sec"]
+            .as_u64()
+            .unwrap_or(DEFAULT_DB_QUERY_TIMEOUT_SEC);
         self.ms_delay_after_edit = j["ms_delay_after_edit"].as_u64();
         self.delay_after_page_check_sec = j["delay_after_page_check_sec"].as_u64();
-        self.max_threads = Self::json_into(&j["max_threads"]).unwrap_or(8);
+        self.max_threads = Self::json_into(&j["max_threads"]).unwrap_or(DEFAULT_MAX_THREADS);
         self.status_server_port = Self::json_into(&j["status_server_port"]);
         self.profiling = j["profiling"].as_bool().unwrap_or_default();
         self.quiet = j["quiet"].as_bool().unwrap_or_default();
