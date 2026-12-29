@@ -1134,12 +1134,13 @@ impl Configuration {
         }
 
         if let Some(o) = j["apis"].as_object() {
-            for (k, v) in o {
-                if let (name, Some(url)) = (k.as_str(), v.as_str()) {
-                    let mut api = Api::new(url).await?;
-                    self.configure_mediawiki_api(&mut api);
-                    self.wb_apis.0.insert(name.to_string(), Arc::new(api));
-                }
+            for (name, value) in o {
+                let Some(url) = value.as_str() else {
+                    continue;
+                };
+                let mut api = Api::new(url).await?;
+                self.configure_mediawiki_api(&mut api);
+                self.wb_apis.0.insert(name.clone(), Arc::new(api));
             }
         }
         Ok(())

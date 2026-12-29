@@ -83,21 +83,23 @@ impl ResultGenerator {
         let mut ids = Self::get_item_ids_from_sparql_rows(list)?;
 
         // Column headers
-        list.columns().iter().for_each(|c| match c.obj() {
-            ColumnType::Property(prop) | ColumnType::File(FileSource::Property(prop)) => {
-                ids.push(prop.to_owned());
+        for column in list.columns() {
+            match column.obj() {
+                ColumnType::Property(prop) | ColumnType::File(FileSource::Property(prop)) => {
+                    ids.push(prop.to_owned());
+                }
+                ColumnType::PropertyQualifier((prop, qual)) => {
+                    ids.push(prop.to_owned());
+                    ids.push(qual.to_owned());
+                }
+                ColumnType::PropertyQualifierValue((prop1, qual, prop2)) => {
+                    ids.push(prop1.to_owned());
+                    ids.push(qual.to_owned());
+                    ids.push(prop2.to_owned());
+                }
+                _ => {}
             }
-            ColumnType::PropertyQualifier((prop, qual)) => {
-                ids.push(prop.to_owned());
-                ids.push(qual.to_owned());
-            }
-            ColumnType::PropertyQualifierValue((prop1, qual, prop2)) => {
-                ids.push(prop1.to_owned());
-                ids.push(qual.to_owned());
-                ids.push(prop2.to_owned());
-            }
-            _ => {}
-        });
+        }
 
         Ok(ids)
     }

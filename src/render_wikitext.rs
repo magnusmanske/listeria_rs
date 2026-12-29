@@ -155,11 +155,11 @@ impl RendererWikitext {
                         let _ = write!(wt, " width='{w}'");
                     }
                     wt += "\n";
-                    list.columns().iter().for_each(|col| {
+                    for col in list.columns() {
                         wt += "! ";
                         wt += col.label();
                         wt += "\n";
-                    });
+                    }
                 }
             }
         }
