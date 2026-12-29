@@ -195,10 +195,13 @@ impl ListeriaPage {
                 return None;
             }
         };
-        let days = Utc::now()
-            .signed_duration_since(last_edit)
-            .num_days()
-            .max(0) as u64;
+        let days = u64::try_from(
+            Utc::now()
+                .signed_duration_since(last_edit)
+                .num_days()
+                .max(0),
+        )
+        .unwrap_or_default();
         Some(days)
     }
 

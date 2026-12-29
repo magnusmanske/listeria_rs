@@ -75,9 +75,9 @@ impl Renderer for RendererTabbedData {
             let (before, blob, end_template, after) =
                 RendererTabbedData::extract_template_parts(&wikitext)?;
 
-            let (start_template, rest) = match RendererTabbedData::separate_start_template(&blob) {
-                Some(parts) => parts,
-                None => return Err(anyhow!("Can't split start template")),
+            let Some((start_template, rest)) = RendererTabbedData::separate_start_template(&blob)
+            else {
+                return Err(anyhow!("Can't split start template"));
             };
 
             let append = if end_template.is_empty() { rest } else { after };

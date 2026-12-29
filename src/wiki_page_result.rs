@@ -6,6 +6,20 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
+/// Message patterns normalised to a stable status code.
+const MESSAGE_REPLACEMENTS: &[(&str, &str)] = &[
+    (
+        "Connection reset by peer (os error 104)",
+        "104_RESET_BY_PEER",
+    ),
+    ("api.php): operation timed out", "WIKI_TIMEOUT"),
+    ("/sparql): operation timed out", "SPARQL_TIMEOUT"),
+    (
+        "expected value at line 1 column 1: SPARQL-QUERY:",
+        "SPARQL_ERROR",
+    ),
+];
+
 /// A page's status in the queue and in monitoring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PageStatus {
@@ -175,19 +189,7 @@ impl WikiPageResult {
             self.message = "This page is a translation".into();
             return;
         }
-        const REPLACEMENTS: &[(&str, &str)] = &[
-            (
-                "Connection reset by peer (os error 104)",
-                "104_RESET_BY_PEER",
-            ),
-            ("api.php): operation timed out", "WIKI_TIMEOUT"),
-            ("/sparql): operation timed out", "SPARQL_TIMEOUT"),
-            (
-                "expected value at line 1 column 1: SPARQL-QUERY:",
-                "SPARQL_ERROR",
-            ),
-        ];
-        if let Some((_, replacement)) = REPLACEMENTS
+        if let Some((_, replacement)) = MESSAGE_REPLACEMENTS
             .iter()
             .find(|(needle, _)| self.message.contains(needle))
         {

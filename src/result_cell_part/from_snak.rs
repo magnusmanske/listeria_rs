@@ -18,11 +18,10 @@ impl ResultCellPart {
             SparqlValue::Entity(x) => ResultCellPart::Entity(EntityInfo::new(x.to_owned(), true)),
             SparqlValue::File(x) => ResultCellPart::File(x.to_owned()),
             SparqlValue::Uri(x) => ResultCellPart::Uri(x.to_owned()),
-            SparqlValue::Time(x) => ResultCellPart::Text(x.to_owned()),
+            SparqlValue::Time(x) | SparqlValue::Literal(x) => ResultCellPart::Text(x.to_owned()),
             SparqlValue::Location(x) => {
                 ResultCellPart::Location(LocationInfo::new(x.lat, x.lon, None))
             }
-            SparqlValue::Literal(x) => ResultCellPart::Text(x.to_owned()),
         }
     }
 

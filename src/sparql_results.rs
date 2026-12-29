@@ -830,7 +830,7 @@ mod tests {
         // A malformed query says nothing about the endpoint's load.
         assert_eq!(
             page_params.config().sparql_limiter_for(&url).limit(),
-            page_params.config().max_sparql_simultaneous() as usize
+            usize::try_from(page_params.config().max_sparql_simultaneous()).unwrap()
         );
     }
 
@@ -881,7 +881,8 @@ mod tests {
         let config = page_params.config();
         let limiter = config.sparql_limiter_for(mock_endpoint(&server).url());
         assert!(
-            limiter.limit() < config.max_sparql_simultaneous() as usize || limiter.limit() == 1
+            limiter.limit() < usize::try_from(config.max_sparql_simultaneous()).unwrap()
+                || limiter.limit() == 1
         );
     }
 }

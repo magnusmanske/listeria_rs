@@ -52,7 +52,7 @@ impl Column {
             return;
         }
         match &self.obj {
-            ColumnType::Property(prop) => {
+            ColumnType::Property(prop) | ColumnType::File(FileSource::Property(prop)) => {
                 self.label = list.get_label_with_fallback(prop);
             }
             ColumnType::PropertyQualifier((prop, qual)) => {
@@ -66,10 +66,7 @@ impl Column {
                 self.label = format!("{prop1_label}/{prop2_label}");
             }
             ColumnType::Sitelink(wiki) => {
-                self.label = wiki.clone();
-            }
-            ColumnType::File(FileSource::Property(prop)) => {
-                self.label = list.get_label_with_fallback(prop);
+                self.label.clone_from(wiki);
             }
             // All other variants keep the label that was parsed from the column spec.
             _ => {}

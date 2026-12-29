@@ -173,7 +173,7 @@ impl ColumnType {
             Self::Qid => "qid".to_string(),
             Self::LabelLang(l) => format!("language:{l}"),
             Self::AliasLang(l) => format!("alias:{l}"),
-            Self::Property(p) => p.to_lowercase(),
+            Self::Property(p) | Self::File(FileSource::Property(p)) => p.to_lowercase(),
             Self::PropertyQualifier((p, q)) => {
                 let mut key = p.to_lowercase();
                 key.push('_');
@@ -188,10 +188,8 @@ impl ColumnType {
                 key.push_str(&v.to_lowercase());
                 key
             }
-            Self::Field(f) => f.to_lowercase(),
+            Self::Field(f) | Self::File(FileSource::Field(f)) => f.to_lowercase(),
             Self::Sitelink(wiki) => format!("sitelink/{wiki}"),
-            Self::File(FileSource::Field(f)) => f.to_lowercase(),
-            Self::File(FileSource::Property(p)) => p.to_lowercase(),
             Self::Unknown => "unknown".to_string(),
         }
     }

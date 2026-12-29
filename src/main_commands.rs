@@ -26,6 +26,10 @@ const DISPATCH_RETRY_DELAY: Duration = Duration::from_secs(5);
 /// new wikis and newly tagged pages to the queue.
 const UPDATE_WIKIS_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
+/// Caps how many pages are processed at once; the dispatcher takes a permit
+/// before starting a page and the page's task returns it on completion.
+static THREADS_SEMAPHORE: Semaphore = Semaphore::const_new(0);
+
 /// How long the inactivity watchdog waits for a page to start or finish.
 ///
 /// A page may legitimately run for up to `page_timeout`, so the window has to
@@ -220,9 +224,8 @@ impl MainCommands {
 
         let mut first = true;
         for item in items {
-            let entity = match ecw.get_entity(&item) {
-                Some(e) => e,
-                None => continue,
+            let Some(entity) = ecw.get_entity(&item) else {
+                continue;
             };
             if first {
                 println!("{{");
@@ -267,7 +270,6 @@ impl MainCommands {
         ));
 
         let bot = Arc::new(bot);
-        static THREADS_SEMAPHORE: Semaphore = Semaphore::const_new(0);
         THREADS_SEMAPHORE.add_permits(max_threads);
         telemetry::set_max_threads(max_threads);
         let seppuku = watchdog(bot.config().page_timeout());

@@ -14,6 +14,9 @@ use dashmap::DashSet;
 use log::info;
 use std::sync::Arc;
 
+/// Queue statuses the dispatcher must leave alone.
+const IGNORE_STATUS: &str = "'RUNNING','DELETED','TRANSLATION','DEFERRED'";
+
 #[derive(Debug, Clone)]
 pub struct ListeriaBotWikidata {
     config: Arc<Configuration>,
@@ -97,8 +100,6 @@ impl ListeriaBot for ListeriaBotWikidata {
         // DEFERRED rows are pages whose processing hit an open circuit
         // breaker; they are cleared at bot startup, so during steady state
         // we want the dispatcher to leave them alone.
-        const IGNORE_STATUS: &str = "'RUNNING','DELETED','TRANSLATION','DEFERRED'";
-
         let page = if let Some(page) = self
             .pagestatus
             .find_priority_page(&ids, IGNORE_STATUS)

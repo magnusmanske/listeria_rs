@@ -282,7 +282,9 @@ fn pages_with_status(summary: &WikiSummary, status: &str, pages: &[PageRow]) -> 
             html::link(&page_status_url(&summary.wiki, &row.page), "details"),
             escape::html(&row.message),
             escape::html(&html::timestamp(&row.timestamp)),
-            number_cell(row.runtime_sec.unwrap_or_default().max(0) as u64)
+            number_cell(
+                u64::try_from(row.runtime_sec.unwrap_or_default().max(0)).unwrap_or_default()
+            )
         );
     }
     ret += "</tbody></table>";

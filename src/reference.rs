@@ -95,14 +95,17 @@ impl Reference {
     /// yields "Script error: The function does not exist" (issue #141). Its
     /// `{{cite web}}` template works, so invoke is turned off for the main
     /// wikibase in multi-wiki mode.
-    #[allow(clippy::fn_params_excessive_bools)] // four orthogonal on/off inputs
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "four orthogonal on/off inputs"
+    )]
     const fn cite_flags(
         db_use_invoke: bool,
         use_cite_web: bool,
         is_main_wikibase: bool,
         is_single_wiki: bool,
     ) -> (bool, bool) {
-        let use_invoke = db_use_invoke && !(is_main_wikibase && !is_single_wiki);
+        let use_invoke = db_use_invoke && (!is_main_wikibase || is_single_wiki);
         (use_invoke, use_cite_web)
     }
 

@@ -46,7 +46,9 @@ impl CircuitBreaker {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
-            .as_secs() as i64
+            .as_secs()
+            .try_into()
+            .unwrap_or(i64::MAX)
     }
 
     /// Returns `true` when the circuit is OPEN and the request should be
