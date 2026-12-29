@@ -106,7 +106,7 @@ impl StatusServer {
 
     fn build_problems_table(
         problems: &[(String, WikiPageResult)],
-        wiki_page_pattern: &Option<String>,
+        wiki_page_pattern: Option<&str>,
     ) -> String {
         let mut html = String::new();
         if !problems.is_empty() {
@@ -171,7 +171,7 @@ impl StatusServer {
         let mut html = Self::build_html_header();
         html += &Self::build_status_card(&statistics);
         html += &Self::build_statistics_table(&statistics.status_counts);
-        html += &Self::build_problems_table(&problems, &state.wiki_page_pattern);
+        html += &Self::build_problems_table(&problems, state.wiki_page_pattern.as_deref());
         html += "</body></html>";
         Html(html)
     }
@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn test_build_problems_table_empty_returns_empty_string() {
-        let html = StatusServer::build_problems_table(&[], &None);
+        let html = StatusServer::build_problems_table(&[], None);
         assert!(html.is_empty());
     }
 
@@ -299,7 +299,7 @@ mod tests {
                 "Something broke".to_string(),
             ),
         )];
-        let html = StatusServer::build_problems_table(&problems, &None);
+        let html = StatusServer::build_problems_table(&problems, None);
         assert!(html.contains("My page"));
         assert!(html.contains("FAIL"));
         assert!(html.contains("Something broke"));
@@ -311,10 +311,8 @@ mod tests {
             "My page".to_string(),
             WikiPageResult::new("enwiki", "My page", PageStatus::Fail, "error".to_string()),
         )];
-        let html = StatusServer::build_problems_table(
-            &problems,
-            &Some("https://en.wikipedia.org/wiki/$1".to_string()),
-        );
+        let html =
+            StatusServer::build_problems_table(&problems, Some("https://en.wikipedia.org/wiki/$1"));
         assert!(html.contains("<a "), "expected hyperlink");
         assert!(html.contains("href="), "expected href attribute");
     }
@@ -325,10 +323,8 @@ mod tests {
             "User:Foo/Bär & \"co\"".to_string(),
             WikiPageResult::new("enwiki", "page", PageStatus::Fail, "error".to_string()),
         )];
-        let html = StatusServer::build_problems_table(
-            &problems,
-            &Some("https://en.wikipedia.org/wiki/$1".to_string()),
-        );
+        let html =
+            StatusServer::build_problems_table(&problems, Some("https://en.wikipedia.org/wiki/$1"));
         assert!(
             html.contains(r#"href="https://en.wikipedia.org/wiki/User:Foo/B%C3%A4r_%26_%22co%22""#),
             "{html}"
@@ -341,7 +337,7 @@ mod tests {
             "<b>bold & special</b>".to_string(),
             WikiPageResult::new("enwiki", "page", PageStatus::Fail, "error".to_string()),
         )];
-        let html = StatusServer::build_problems_table(&problems, &None);
+        let html = StatusServer::build_problems_table(&problems, None);
         assert!(
             !html.contains("<b>bold"),
             "raw HTML must not appear unescaped"
@@ -363,7 +359,7 @@ mod tests {
                 "<img src=x onerror=\"alert('xss')\">".to_string(),
             ),
         )];
-        let html = StatusServer::build_problems_table(&problems, &None);
+        let html = StatusServer::build_problems_table(&problems, None);
         assert!(
             !html.contains("<img src=x"),
             "raw <img must not appear in the message cell"

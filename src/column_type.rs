@@ -235,7 +235,13 @@ impl ColumnType {
                 parts.push(PartWithReference::new(ResultCellPart::Number, None));
             }
             Self::Description(langs) => {
-                Self::render_description(&entity, list, langs, &mut parts, &mut wdedit_class);
+                Self::render_description(
+                    entity.as_ref(),
+                    list,
+                    langs,
+                    &mut parts,
+                    &mut wdedit_class,
+                );
             }
             Self::Field(varname) | Self::File(FileSource::Field(varname)) => {
                 let Some(var_index) = sparql_table.get_var_index(varname) else {
@@ -244,25 +250,44 @@ impl ColumnType {
                 Self::render_field(var_index, sparql_table, &mut parts);
             }
             Self::Property(property) | Self::File(FileSource::Property(property)) => {
-                Self::render_property(&entity, list, property, &mut parts, &mut wdedit_class);
+                Self::render_property(
+                    entity.as_ref(),
+                    list,
+                    property,
+                    &mut parts,
+                    &mut wdedit_class,
+                );
             }
             Self::PropertyQualifier((p1, p2)) => {
-                Self::render_property_qualifier(&entity, list, p1, p2, &mut parts);
+                Self::render_property_qualifier(entity.as_ref(), list, p1, p2, &mut parts);
             }
             Self::PropertyQualifierValue((p1, q1, p2)) => {
-                Self::render_property_qualifier_value(&entity, list, p1, q1, p2, &mut parts);
+                Self::render_property_qualifier_value(
+                    entity.as_ref(),
+                    list,
+                    p1,
+                    q1,
+                    p2,
+                    &mut parts,
+                );
             }
             Self::LabelLang(language) => {
-                Self::render_label_lang(&entity, list, language, &mut parts);
+                Self::render_label_lang(entity.as_ref(), list, language, &mut parts);
             }
             Self::AliasLang(language) => {
-                Self::render_alias_lang(&entity, language, &mut parts);
+                Self::render_alias_lang(entity.as_ref(), language, &mut parts);
             }
             Self::Label => {
-                Self::render_label(entity, list, entity_id, &mut parts, &mut wdedit_class);
+                Self::render_label(
+                    entity.as_ref(),
+                    list,
+                    entity_id,
+                    &mut parts,
+                    &mut wdedit_class,
+                );
             }
             Self::Sitelink(wiki) => {
-                Self::render_sitelink(&entity, wiki, list, &mut parts);
+                Self::render_sitelink(entity.as_ref(), wiki, list, &mut parts);
             }
             Self::Unknown => {} // nothing to render
         }
@@ -271,7 +296,7 @@ impl ColumnType {
     }
 
     fn render_description(
-        entity: &Option<EntityEntry>,
+        entity: Option<&EntityEntry>,
         list: &impl RenderContext,
         langs: &[String],
         parts: &mut Vec<PartWithReference>,
@@ -302,7 +327,7 @@ impl ColumnType {
     }
 
     fn render_property(
-        entity: &Option<EntityEntry>,
+        entity: Option<&EntityEntry>,
         list: &impl RenderContext,
         property: &str,
         parts: &mut Vec<PartWithReference>,
@@ -328,7 +353,7 @@ impl ColumnType {
     }
 
     fn render_label(
-        entity: Option<EntityEntry>,
+        entity: Option<&EntityEntry>,
         list: &impl RenderContext,
         entity_id: &str,
         parts: &mut Vec<PartWithReference>,
@@ -340,7 +365,7 @@ impl ColumnType {
             .is_none()
             .then(|| "wd_label".to_string());
         let label =
-            EntityContainerWrapper::label_with_fallback_from_entity(&e, list.language(), entity_id);
+            EntityContainerWrapper::label_with_fallback_from_entity(e, list.language(), entity_id);
         let local_page = e.sitelinks().as_ref().and_then(|sl| {
             sl.iter()
                 .find(|s| *s.site() == *list.wiki())
@@ -356,7 +381,7 @@ impl ColumnType {
     }
 
     fn render_sitelink(
-        entity: &Option<EntityEntry>,
+        entity: Option<&EntityEntry>,
         wiki: &str,
         list: &impl RenderContext,
         parts: &mut Vec<PartWithReference>,
@@ -395,7 +420,7 @@ impl ColumnType {
     }
 
     fn render_property_qualifier(
-        entity: &Option<EntityEntry>,
+        entity: Option<&EntityEntry>,
         list: &impl RenderContext,
         p1: &str,
         p2: &str,
@@ -410,7 +435,7 @@ impl ColumnType {
     }
 
     fn render_property_qualifier_value(
-        entity: &Option<EntityEntry>,
+        entity: Option<&EntityEntry>,
         list: &impl RenderContext,
         p1: &str,
         q1: &str,
@@ -426,7 +451,7 @@ impl ColumnType {
     }
 
     fn render_label_lang(
-        entity: &Option<EntityEntry>,
+        entity: Option<&EntityEntry>,
         list: &impl RenderContext,
         language: &str,
         parts: &mut Vec<PartWithReference>,
@@ -442,7 +467,7 @@ impl ColumnType {
     }
 
     fn render_alias_lang(
-        entity: &Option<EntityEntry>,
+        entity: Option<&EntityEntry>,
         language: &str,
         parts: &mut Vec<PartWithReference>,
     ) {
