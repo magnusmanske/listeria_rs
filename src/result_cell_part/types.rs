@@ -9,13 +9,13 @@ use crate::my_entity::MyEntity;
 use serde::{Deserialize, Serialize};
 use wikimisc::wikibase::entity::EntityTrait;
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LinkTarget {
     Page,
     Category,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntityInfo {
     pub id: String,
     pub try_localize: bool,
@@ -28,7 +28,7 @@ impl EntityInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalLinkInfo {
     pub page: String,
     pub label: String,
@@ -71,7 +71,7 @@ impl LocationInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalIdInfo {
     pub property: String,
     pub id: String,
@@ -84,7 +84,7 @@ impl ExternalIdInfo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoDesc {
     entity_id: String,
     desc: Option<String>,

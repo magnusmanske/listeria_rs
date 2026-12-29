@@ -17,7 +17,7 @@ use wikimisc::sparql_table_vec::SparqlTableVec;
 use wikimisc::wikibase::{Statement, entity::EntityTrait};
 
 /// Where a raw filename column reads its file value from.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileSource {
     /// A SPARQL result variable, like `?image`.
     Field(String),
@@ -25,7 +25,7 @@ pub enum FileSource {
     Property(String),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ColumnType {
     Number,
     Label,

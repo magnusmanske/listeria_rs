@@ -29,7 +29,7 @@ pub(crate) fn parse_param_id(s: &str, kind: EntityKind) -> Option<String> {
         .map(|id| id.to_string())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LinksType {
     All,
     Local,
@@ -52,7 +52,7 @@ impl LinksType {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SortMode {
     Label,
     FamilyName,
@@ -105,7 +105,7 @@ impl SortMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SortOrder {
     Ascending,
     Descending,
@@ -122,7 +122,7 @@ impl SortOrder {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReferencesParameter {
     None,
     All,
@@ -138,7 +138,7 @@ impl ReferencesParameter {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SectionType {
     None,
     Property(String),

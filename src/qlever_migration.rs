@@ -22,7 +22,7 @@ use thiserror::Error;
 use wikimisc::sparql_rewrite::{QleverRewrite, rewrite_for_qlever};
 
 /// Why a query cannot be migrated to QLever.
-#[derive(Debug, Error, PartialEq)]
+#[derive(Debug, Error, PartialEq, Eq)]
 pub enum MigrationBlocked {
     #[error("query uses template syntax that does not expand")]
     UnexpandedTemplate,

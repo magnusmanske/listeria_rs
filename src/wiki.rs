@@ -20,11 +20,14 @@ impl FromStr for WikiStatus {
     type Err = UnknownWikiStatus;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "active" => Ok(Self::Active),
-            "ignored" => Ok(Self::Ignored),
-            "blocked" => Ok(Self::Blocked),
-            _ => Err(UnknownWikiStatus(s.to_string())),
+        if s.eq_ignore_ascii_case("active") {
+            Ok(Self::Active)
+        } else if s.eq_ignore_ascii_case("ignored") {
+            Ok(Self::Ignored)
+        } else if s.eq_ignore_ascii_case("blocked") {
+            Ok(Self::Blocked)
+        } else {
+            Err(UnknownWikiStatus(s.to_string()))
         }
     }
 }
@@ -35,7 +38,7 @@ impl WikiStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Wiki {
     id: usize,
     name: String,

@@ -2,7 +2,7 @@
 
 use wikimisc::mysql_async::from_row;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PageToProcess {
     id: u64,
     title: String,

@@ -8,7 +8,7 @@ use wikimisc::wikibase::Snak;
 use wikimisc::wikibase::TimeValue;
 use wikimisc::wikibase::Value;
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reference {
     url: Option<String>,
     title: Option<String>,
